@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nB9NtDPsw7is3uMWk7CzwrV+agR3cz4Unk1ZRc4p3jQ='; style-src 'sha256-44jrxmACW79MzIDuBaKzN93MOFjbW9xz6bR24z214ic='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6QoG9ZZdTrM6FE+Tuhb+TQ/cY0M2m04rc3hJsDqPSSQ='; style-src 'sha256-sEAcrcS6RhyvGXvzdrPrwsV1buwR7/m66sgNT4xV59E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -108,6 +108,7 @@ input[type=checkbox] {width:22px; height:22px; min-height:0; flex:none; accent-c
 .check,summary {min-height:48px}
 .amount {padding:0 12px; background:white; border:1px solid #abb8c3; border-radius:12px; font-size:20px; font-weight:600}
 .amount:focus-within {border-color:var(--main); box-shadow:0 0 0 1px var(--main)}
+.amount+small:not(:empty) {margin-top:6px}
 .amount input {padding:5px 0; min-height:60px; text-align:right; font-size:clamp(28px,8.7vw,34px); border:0; outline:none}
 .warn,.error {padding:11px 12px; border-radius:10px}
 .warn {background:#fff4e0;color:#7a4a00}
@@ -825,7 +826,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         } else if (['CONFLICT','STALE','DUPLICATE_FIXED','BAD_ROWS'].includes(r.code)) {
           problem(r.message+' 最新の内容を確認してください。',()=>boot(page),'読み直す');
         } else if (r.code === 'OVER_BALANCE') {
-          ask('残高を超えています',stack(div('warn',r.message),span('実際に送金しましたか？')),
+          const question = action==='addTransfer' ? yen(payload.amount)+'を実際に送金しましたか？' : '実際に送金しましたか？';
+          ask('残高を超えています',stack(div('warn',r.message),span(question)),
             '送金を確認して記録する',()=>send(action,{...payload,force:true},success,true));
         } else if (r.code === 'BUSY' || !write || r.code === 'ERROR') {
           problem(r.message,retry,'もう一度試す',(write && r.code==='ERROR') || action==='boot');
@@ -1088,11 +1090,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       for (const p of s.proposals) {
         const amount = Math.min(p.amount,99999999);
         const plan = {...p,amount};
-        const record = primary('送金した',()=>{
-          const date = day(book.today,null,'送金日');
-          ask('送金の確認',stack(title(route(plan,true)),span('実際に送りましたか？'),date.node),
-            '送金を記録する',()=>change('addTransfer',{...plan,date:date.read(),basis:s.basis},'送金を記録しました'));
-        });
+        const record = primary('送金した',()=>confirmTransfer(plan,s.basis));
         proposal.append(div('plan',attr(attr(directions(plan,true),'role','group'),'aria-label',route(plan,true)),
           p.amount>amount?small('一度に記録できる上限まで分けて送金してください。'):null,record));
       }
@@ -1102,6 +1100,22 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       })));
     }
     main.append(card(title('送金の履歴'),...(s.transfers.length?transactions(s.transfers):[small('送金するとここに残ります。')])));
+  }
+  function confirmTransfer(plan,basis) {
+    const sent = money(plan.amount,'実際に送った金額'), date = day(book.today,null,'送金日');
+    const hint = attr(small(''),'aria-live','polite');
+    sent.node.append(hint);
+    sent.field.oninput = ()=>{
+      const amount = sent.read();
+      const left = plan.amount-amount;
+      if (!validMoney(amount) || left===0) hint.textContent='';
+      else hint.textContent = left>0 ? '残り '+yen(left)+'は、次の送金案に出ます' : '送金案より '+yen(-left)+'多い金額です';
+    };
+    ask('送金の確認',stack(title('送金案　'+route(plan,true)),sent.node,date.node),'送金を記録する',()=>{
+      const amount = sent.read();
+      if (!validMoney(amount)) return problem(moneyError);
+      change('addTransfer',{...plan,amount,date:date.read(),basis},yen(amount)+'の送金を記録しました');
+    });
   }
   function change(action,payload,message) {
     send(action,payload,()=>{
@@ -1172,14 +1186,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     const raw = text.normalize('NFKC').replace(/[,\s]/g,'').replace(/円$/,'');
     return /^\d+$/.test(raw)?Number(raw):NaN;
   }
-  function money(amount) {
+  const validMoney = n => Number.isInteger(n) && n>=1 && n<=99999999;
+  const moneyError = '金額は1〜99,999,999円で入力してください。';
+  function money(amount,text='金額') {
     const field = input(amount ? amount.toLocaleString('ja-JP') : '');
     field.inputMode = 'numeric';
     field.placeholder = '0';
-    attr(field,'aria-label','金額');
+    attr(field,'aria-label',text);
     const read = ()=>digits(field.value);
     field.onblur = ()=>{if (Number.isSafeInteger(read())) field.value=read().toLocaleString('ja-JP');};
-    return {field,read,node:div('',span('金額','label'),div('amount',field,'円'))};
+    return {field,read,node:div('',span(text,'label'),div('amount',field,'円'))};
   }
   function choices(items,selected,fn,cls='choices') {
     const group = div(cls);
@@ -1328,8 +1344,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       fixed?null:memo.node,split.node,tax.node);
     function read(optional=favorite) {
       const n=amount.read();
-      if ((!optional || amount.field.value) && !(n>=1 && n<=99999999)) {
-        problem('金額は1〜99,999,999円で入力してください。');
+      if ((!optional || amount.field.value) && !validMoney(n)) {
+        problem(moneyError);
         return;
       }
       if (!cat && !optional) {problem('カテゴリを選んでください。');return;}
