@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6QoG9ZZdTrM6FE+Tuhb+TQ/cY0M2m04rc3hJsDqPSSQ='; style-src 'sha256-sEAcrcS6RhyvGXvzdrPrwsV1buwR7/m66sgNT4xV59E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-boeSigfTRS8fi8xBSCYgtgm3xwZGVhk9Sb1AWmXblcA='; style-src 'sha256-sEAcrcS6RhyvGXvzdrPrwsV1buwR7/m66sgNT4xV59E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -795,9 +795,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         setToken('');
         login(checkHome);
       } else if (r?.ok && r.data?.home) {
+        const restored = book?.backup?.restoreId !== r.data.backup?.restoreId;
         book = r.data;
         if (book.token) setToken(book.token);
         lastRead = job.started;
+        if (restored) return showBook('ホーム');
+        if (page==='設定') {
+          main.replaceChildren();
+          settingsPage();
+        }
         if (page==='ホーム') {
           const scroll = main.scrollTop;
           main.replaceChildren();
@@ -810,6 +816,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   function send(action,payload,success,write=false) {
     const req = {action,payload};
+    if (action!=='boot') req.restoreId = book?.backup?.restoreId || '';
     if (write) Object.assign(req,{requestId:uuid(),actorId:actor || 'm1'});
     function retry() {
       if (checking && (write || action==='boot')) setCheck(null);
@@ -823,6 +830,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
           setCheck(null);
           setToken('');
           login(retry);
+        } else if (r.code==='RESTORED') {
+          setCheck(null);
+          problem(r.message,()=>boot(),'読み直す',true);
         } else if (['CONFLICT','STALE','DUPLICATE_FIXED','BAD_ROWS'].includes(r.code)) {
           problem(r.message+' 最新の内容を確認してください。',()=>boot(page),'読み直す');
         } else if (r.code === 'OVER_BALANCE') {
@@ -876,29 +886,32 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     send('boot',fresh?{fresh:true}:{},data=>{
       book = data;
       lastRead = Date.now();
-      if (!book.members.length) {
-        actor = '';
-        reset('初回');
-        const fields = [];
-        const list = stack();
-        const add = button('名前を追加',more,'outline full');
-        function more() {
-          const field = input();
-          fields.push(field);
-          list.append(label(fields.length+'人目',field));
-          add.hidden=fields.length>=5;
-        }
-        more();more();more();
-        main.append(div('login stack',el('h1','','メンバーの名前'),small('2〜5人の名前を入れてください。'),list,add,
-          primary('登録する',()=>send('initMembers',{names:fields.map(x=>x.value.trim()).filter(Boolean)},()=>boot(),true))));
-      } else if (!lookup('members',actor)) {
-        reset('端末');
-        main.append(el('h1','','この端末を使う人'),small('自分の名前を選んでください。'),...deviceButtons());
-      } else {
-        go(next,false);
-        if (after) after();
-      }
+      showBook(next,after);
     });
+  }
+  function showBook(next,after) {
+    if (!book.members.length) {
+      actor = '';
+      reset('初回');
+      const fields = [];
+      const list = stack();
+      const add = button('名前を追加',more,'outline full');
+      function more() {
+        const field = input();
+        fields.push(field);
+        list.append(label(fields.length+'人目',field));
+        add.hidden=fields.length>=5;
+      }
+      more();more();more();
+      main.append(div('login stack',el('h1','','メンバーの名前'),small('2〜5人の名前を入れてください。'),list,add,
+        primary('登録する',()=>send('initMembers',{names:fields.map(x=>x.value.trim()).filter(Boolean)},()=>boot(),true))));
+    } else if (!lookup('members',actor)) {
+      reset('端末');
+      main.append(el('h1','','この端末を使う人'),small('自分の名前を選んでください。'),...deviceButtons());
+    } else {
+      go(next,false);
+      if (after) after();
+    }
   }
   function deviceButtons() {
     return book.members.map(m=>button(person(m.id),()=>{
@@ -964,7 +977,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     const people = div('links',person(p.fromId),span(words?'から':'→'),person(p.toId),words?span('へ'):null);
     return div('pair full',people,num(p.amount));
   }
+  function backupNotice(settings=false) {
+    const {last,failed,stopped} = book.backup || {};
+    if (!settings && !stopped) return;
+    const d = new Date(last+9*3600000);
+    const date = (d.getUTCMonth()+1)+'月'+d.getUTCDate()+'日';
+    const time = d.getUTCHours()+':'+String(d.getUTCMinutes()).padStart(2,'0');
+    if (settings) {
+      main.append(card(title('自動バックアップ'),small(last?'最後は '+date+' '+time:'まだありません')));
+      if (failed) main.append(div('warn','前回のバックアップに失敗しました。'));
+    }
+    if (stopped) main.append(el('small','warn','自動バックアップが止まっています（最後は '+date+'）'));
+  }
   function home() {
+    backupNotice();
     const {settlements:s,month,unpaid,recent} = book.home;
     if (!s.ok) main.append(warning(s));
     const settle = card(line(title('貸し借り'),link('精算へ',()=>go('精算'))));
@@ -1094,12 +1120,63 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         proposal.append(div('plan',attr(attr(directions(plan,true),'role','group'),'aria-label',route(plan,true)),
           p.amount>amount?small('一度に記録できる上限まで分けて送金してください。'):null,record));
       }
-      main.append(proposal,card(title('残高'),...book.members.map(m=>{
+      main.append(proposal,button('ほかの受け渡しを記録',()=>otherTransfer(s),'outline full'));
+      main.append(card(title('残高'),...book.members.map(m=>{
         const n=s.balances[m.id];
         return div('row',person(m.id),div('right',small(n>0?'受け取る':n<0?'払う':'精算済み'),num(Math.abs(n))));
       })));
     }
     main.append(card(title('送金の履歴'),...(s.transfers.length?transactions(s.transfers):[small('送金するとここに残ります。')])));
+  }
+  function otherTransfer({balances,basis}) {
+    const members=book.members, ids=Object.keys(balances);
+    function reloadMembers() {
+      problem('メンバーが変わりました。最新の内容を確認してください。',()=>boot(page),'読み直す');
+    }
+    if (members.length!==ids.length || members.some(m=>!ids.includes(m.id))) return reloadMembers();
+    const {body}=sheet('ほかの受け渡しを記録');
+    const from=memberPicker('渡した人',{changed:id=>{
+      if (members.length===2) to.select(members.find(m=>m.id!==id).id);
+      update();
+    }});
+    const to=memberPicker('受け取った人',{changed:update});
+    const sent=money(), date=day(), memo=note('','メモ（任意）');
+    const result=attr(div(''),'aria-live','polite');
+    let preview;
+    const save=primary('記録する',()=>{
+      // 入力中に裏の確認が届き、選択欄の表示名が古くなった場合。
+      if (members.length!==book.members.length || members.some(m=>m.name!==name(m.id))) return reloadMembers();
+      const amount=sent.read();
+      if (!validMoney(amount)) return problem(moneyError);
+      if (!preview || preview.amount!==amount) return update();
+      change('addTransfer',{...preview,date:date.read(),memo:memo.read(),basis,force:true},
+        route(preview)+'を記録しました');
+    });
+    function update() {
+      const fromId=from.read(), toId=to.read(), amount=sent.read();
+      // 2人のときは渡した人を選び直すだけで向きを変えられる。
+      from.exclude(members.length===2 && fromId ? null : toId);
+      to.exclude(fromId);
+      save.disabled=!fromId || !toId || fromId===toId;
+      preview=null;
+      result.textContent='';
+      if (save.disabled || !validMoney(amount)) return;
+
+      // 送金1件の残高変化だけを共通計算で求め、精算画面の残高に重ねる。
+      const shares=Core.slots.map(id=>id===toId?amount:0);
+      const delta=Core.settlements([{type:'送金',status:'有効',payerId:fromId,amount,shares}],ids);
+      if (!delta.ok) return reloadMembers();
+      const next={...balances};
+      for (const id of ids) next[id]+=delta.balances[id];
+      const plans=Core.propose(next);
+      result.textContent=plans.length
+        ? '記録すると、貸し借りは '+plans.map(p=>route(p)).join('、')+' になります'
+        : '貸し借りはなくなります';
+      preview={fromId,toId,amount};
+    }
+    sent.field.oninput=update;
+    update();
+    body.append(from.node,to.node,sent.node,date.node,memo.node,result,save);
   }
   function confirmTransfer(plan,basis) {
     const sent = money(plan.amount,'実際に送った金額'), date = day(book.today,null,'送金日');
@@ -1209,10 +1286,22 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     return group;
   }
   function payer(initial,text='支払った人',favorite=false) {
-    let id = initial || (favorite?'':actor);
+    return memberPicker(text,{initial:initial || (favorite?'':actor),favorite});
+  }
+  function memberPicker(text,{initial,favorite,changed}) {
+    let id=initial;
     const options = book.members.map(m=>[m.id,div('',person(m.id),m.paused?small('除外中'):null)]);
     if (favorite) options.unshift(['','入力する人']);
-    return {node:div('',span(text,'label'),choices(options,id,v=>{id=v;})),read:()=>id || undefined};
+    const group=choices(options,id,v=>{id=v;changed?.(v);});
+    attr(attr(group,'role','group'),'aria-label',text);
+    function select(value) {
+      id=value;
+      options.forEach(([key],i)=>attr(group.children[i],'aria-pressed',key===id));
+    }
+    function exclude(value) {
+      options.forEach(([key],i)=>{group.children[i].disabled=key===value;});
+    }
+    return {node:div('',span(text,'label'),group),read:()=>id || undefined,select,exclude};
   }
   function day(value,reflection,text='日付') {
     const field = input(value || book.today,'date'), hint = small('');
@@ -1231,11 +1320,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       link('昨日',()=>{field.value=yesterday;update();}),link('今日',()=>{field.value=book.today;update();})),hint),
       read:()=>field.value};
   }
-  function note(value) {
+  function note(value,text='メモ') {
     const field = el('textarea');
     field.rows=2;
     field.value=value || '';
-    return {node:label('メモ',field),read:()=>field.value};
+    return {node:label(text,field),read:()=>field.value};
   }
   function taxFields(data) {
     const owner = input(data.owner), classification = data.taxClass || '';
@@ -1438,6 +1527,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
 
   function settingsPage() {
+    backupNotice(true);
     const pages=[...Object.keys(masters),'この端末を使う人','変更の履歴'];
     main.append(card(...pages.map(key=>button([span(key,'grow'),key==='この端末を使う人'?person(actor):null,
       icon('次')],()=>go(key),'row'))),
