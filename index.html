@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-boeSigfTRS8fi8xBSCYgtgm3xwZGVhk9Sb1AWmXblcA='; style-src 'sha256-sEAcrcS6RhyvGXvzdrPrwsV1buwR7/m66sgNT4xV59E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eQ66UVL4vAxr33U+BM40QurJf4331qFsm2URgOI2sDM='; style-src 'sha256-qL4cbNCHY9PR6RyFM9avkSysE1UedV7HggFaLkWJu8Q='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -141,7 +141,12 @@ details[open] summary {margin-bottom:8px}
 .column[aria-current] {color:var(--main); font-weight:700}
 .column[aria-current] .columnBar {background:var(--main)}
 .longValue {writing-mode:vertical-rl; white-space:nowrap}
-.chart {margin-top:14px}
+.chart {margin-top:14px; text-align:left}
+.filters label.field {display:grid; grid-template-columns:4em minmax(0,1fr); gap:8px; align-items:center}
+.filters .field > span {margin:0}
+.records small,.records .sub,.listSummary small {font-size:16px}
+.personAmounts {flex:0 1 188px}
+.personAmounts .num {margin-left:auto}
 nav,#actions,.foot,#notice {border-top:1px solid var(--line)}
 nav {display:grid; grid-template-columns:repeat(5,1fr); padding:5px 4px}
 nav button {display:flex; align-items:center; justify-content:center; gap:3px; flex-direction:column; font-size:13px; min-height:54px; color:var(--sub)}
@@ -409,6 +414,51 @@ var Core = (function () {
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 
+// 記録の一覧。取引はシートの登録順で受け取り、元の配列は変更しない。
+var RecordList = (function (core) {
+  'use strict';
+  const newer = (a,b) => a===b ? 0 : String(a)>String(b) ? -1 : 1;
+  const validMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  function months(items,selected) {
+    const values = new Set(items.map(t=>t.month));
+    if (selected) values.add(selected);
+    return [...values].filter(validMonth).sort(newer);
+  }
+  function summarize(items,ids,{month,person,category,share,cancelled}={}) {
+    const slot = person && share ? core.slots.indexOf(person) : -1;
+    const rows = items.filter(t=>{
+      if (!cancelled && t.status==='取消') return false;
+      if (month && t.month!==month) return false;
+      if (category!=null && (t.type==='送金' || String(t.categoryId)!==category)) return false;
+      if (!person) return true;
+      if (t.type==='固定費なし') return false;
+      return slot<0 ? t.payerId===person : !!t.shares[slot];
+    });
+    // 安定ソートなので、日付まで同じなら後から登録した行が先。
+    rows.reverse().sort((a,b)=>newer(a.month,b.month) || newer(a.date,b.date));
+    const groups = [];
+    let count = 0, total = 0;
+    for (const t of rows) {
+      let group = groups[groups.length-1];
+      if (!group || group.month!==t.month) {
+        group = {month:t.month,items:[]};
+        groups.push(group);
+      }
+      group.items.push(t);
+      if (t.status==='有効') count++;
+    }
+    for (const group of groups) {
+      // 壊れた金額・負担などの判定も集計と共有する。
+      const summary = core.monthly(group.items,ids,group.month);
+      group.total = slot<0 ? summary.total : summary.people[person].share;
+      total += group.total;
+    }
+    return {groups,total,count,slot};
+  }
+  return {validMonth,months,summarize};
+})(typeof module==='undefined' ? Core : require('./core.js'));
+if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
+
 // 家族の家計簿の画面。生成物は直接直さず src を直して作り直してください。
 (function () {
   'use strict';
@@ -510,13 +560,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   const yen = n => Number.isSafeInteger(n) ? n.toLocaleString('ja-JP')+'円' : '金額を確認';
   const num = n => span(yen(n),'num');
-  const monthText = m => m.slice(0,4)+'年'+Number(m.slice(5))+'月';
+  const monthText = m => RecordList.validMonth(m) ? m.slice(0,4)+'年'+Number(m.slice(5))+'月' : '反映月を確認';
   const dateText = d => String(d).replace(/^(\d+)-0?(\d+)-0?(\d+)$/, '$1年$2月$3日');
   const timeText = value => String(value || '').replace(/^\d{4}-0?(\d+)-0?(\d+) (\d\d:\d\d):\d\d$/, '$1月$2日 $3');
   const rev = t => t.id ? {id:t.id,rev:t.rev} : {};
   const palette = ['#2563C9','#C2571A','#7C4DB8','#8A6A00','#B83A6B'];
   let book, currentMonth, year, page='', busy=false, unavailable=false, showCancelled=false;
   let lastRead = 0, noticeTimer, backReady=false, failures=0;
+  const listPage = '記録の一覧';
+  let listCache, listView;
   const storageKey = 'kakeibo-family:book';
   const validId = id => typeof id==='string' && /^AKfy[A-Za-z0-9_-]{20,200}$/.test(id);
   let deployment='', token='', actor='', switching;
@@ -547,6 +599,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }
   }
   function setToken(value) {
+    if (!value) listCache = null;
     const previous = token;
     token = value;
     remember(false,previous);
@@ -566,6 +619,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (location.hash!=='#'+id) history.replaceState(history.state,'','#'+id);
   }
   function activate(id,saved={}) {
+    listCache = null;
     setAddress(id);
     deployment = id;
     token = saved.id===id && typeof saved.token==='string' ? saved.token : '';
@@ -695,6 +749,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   function back() {
     if (busy || topLayer()?.locked) return;
     if (layers.length) closeSheet();
+    else if (page===listPage) go(listView.from,false);
     else if (page !== 'ホーム' && actor && book) go('ホーム');
   }
   window.addEventListener('popstate',()=>{
@@ -766,6 +821,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
       busy = false;
       progress.replaceChildren();
       controls.forEach(c=>{c.disabled=false;});
+      if (request.token && !token) return; // 通信中に別タブで合言葉を消した
       if (origin?.isConnected) origin.focus({preventScroll:true});
       if (r) {failures=0;success(r);}
       else failed();
@@ -796,6 +852,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         login(checkHome);
       } else if (r?.ok && r.data?.home) {
         const restored = book?.backup?.restoreId !== r.data.backup?.restoreId;
+        if (restored) listCache = null;
         book = r.data;
         if (book.token) setToken(book.token);
         lastRead = job.started;
@@ -819,6 +876,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     if (action!=='boot') req.restoreId = book?.backup?.restoreId || '';
     if (write) Object.assign(req,{requestId:uuid(),actorId:actor || 'm1'});
     function retry() {
+      if (write) listCache = null;
       if (checking && (write || action==='boot')) setCheck(null);
       call('api',{...req,token},r=>{
         if (r.ok) {
@@ -831,9 +889,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
           setToken('');
           login(retry);
         } else if (r.code==='RESTORED') {
+          listCache = null;
           setCheck(null);
           problem(r.message,()=>boot(),'読み直す',true);
         } else if (['CONFLICT','STALE','DUPLICATE_FIXED','BAD_ROWS'].includes(r.code)) {
+          listCache = null;
           problem(r.message+' 最新の内容を確認してください。',()=>boot(page),'読み直す');
         } else if (r.code === 'OVER_BALANCE') {
           const question = action==='addTransfer' ? yen(payload.amount)+'を実際に送金しましたか？' : '実際に送金しましたか？';
@@ -848,6 +908,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     retry();
   }
   function login(resume) {
+    // 表示中の絞り込み操作にも古い取引が残るので、再認証時は一覧ごと差し替える。
+    const reloadList = resume && listView?.loaded;
+    const scroll = main.scrollTop;
+    if (listView) listView.report = null;
+    if (reloadList) {listView.loaded = false;main.replaceChildren();}
     const pass = input(), error = div('error'); // 伏せ字にすると、見せる形に戻しても日本語入力が止まる
     error.hidden = true;
     pass.autocomplete = 'off';
@@ -864,8 +929,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         if (!r.ok) return show(r.retryAfter?'あと'+Math.ceil(r.retryAfter/60)+'分待ってください。':r.message);
         setToken(r.token);
         pass.value='';
-        if (resume) {closeSheet();resume();}
-        else boot();
+        if (resume) {
+          closeSheet();
+          if (reloadList) loadList(scroll,resume);
+          else resume();
+        } else boot();
       },()=>show(connectionError('通信できませんでした。接続を確認して、もう一度お試しください。')));
     }
     if (resume) {
@@ -878,14 +946,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   function reset(next) {
     clearSheets();
+    if (next!==listPage) listView = null;
     page = next;
     for (const node of [main,head,nav,actions,notice]) node.replaceChildren();
     main.scrollTop=0;
   }
   function boot(next='ホーム',after,fresh=false) {
     send('boot',fresh?{fresh:true}:{},data=>{
+      const restored = book && book.backup?.restoreId!==data.backup?.restoreId;
+      if (fresh || restored) listCache = null;
       book = data;
       lastRead = Date.now();
+      if (restored && next===listPage) return showBook('ホーム');
       showBook(next,after);
     });
   }
@@ -927,18 +999,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     // 確認中に別端末が固定費を追加すると、保存結果にだけ新しいIDが現れる。
     if (next==='ホーム' && missingFixed(book.home.unpaid)) return boot();
     if (push && page!==next && next!=='ホーム') pushBack();
+    const scroll = next===listPage && page===listPage ? main.scrollTop : 0;
     reset(next);
     const sub = !!masters[next] || ['変更の履歴','この端末を使う人'].includes(next);
     const settings = sub || next==='設定';
     const heading = el('h1','',next);
-    if (settings) head.append(symbol('戻る','戻る',()=>go(sub?'設定':'ホーム',false)));
+    if (next===listPage) head.append(symbol('戻る','戻る',back));
+    else if (settings) head.append(symbol('戻る','戻る',()=>go(sub?'設定':'ホーム',false)));
     head.append(heading);
     if (next==='ホーム') {
       refreshButton = link('更新',()=>{if (!checking) boot('ホーム',null,true);});
       head.append(refreshButton);
       if (checking) setCheck(checking);
     }
-    if (!settings) head.append(link([icon('設定'),'設定'],()=>go('設定')));
+    if (!settings && next!==listPage) head.append(link([icon('設定'),'設定'],()=>go('設定')));
     else heading.className='grow';
     for (const tab of tabs) {
       const b = button([icon(tab),tab],()=>{
@@ -952,6 +1026,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     }
     if (unavailable) main.append(div('warn','この端末では次回も合言葉が必要です。'));
     if (next==='ホーム') home();
+    else if (next===listPage) loadList(scroll);
     else if (next==='入力') entry();
     else if (next==='精算') send('settlements',{},settlements);
     else if (next==='固定費' || next==='集計') {
@@ -1002,17 +1077,105 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     const dues = card(line(title('未払いの固定費'),link('一覧へ',()=>{currentMonth=month.month;go('固定費');})));
     if (!unpaid.length) dues.append(div('row',book.fixed.length?'未払いはありません':'設定から固定費を追加できます。'));
     for (const f of unpaid) dues.append(fixedRow(f));
-    main.append(settle,amount,dues,card(title('最近の記録'),...transactions(recent.slice(0,5))));
+    main.append(settle,amount,dues,card(line(title('最近の記録'),link('すべて見る',()=>openList())),
+      ...transactions(recent.slice(0,5))));
   }
-  function transactions(rows) {
+  function transactions(rows,slot=-1) {
     if (!rows.length) return [div('row','下の「入力」から支出を記録できます。')];
     return rows.map(t=>{
       const what = t.type==='送金' ? route(transfer(t),true) :
         (t.type==='返金'?'返金・':'')+(lookup('fixed',t.fixedId)?.name || txCategory(t));
       const sub = [dateText(t.date),t.payerId && name(t.payerId,t.payerName),t.memo].filter(Boolean).join('　');
+      let amount = t.type==='送金' ? null : t.type==='固定費なし' ? span('今月はなし') : num(t.amount);
+      if (slot>=0) amount = div('right',t.type==='送金'?null:num(t.shares[slot]),small('全体 '+yen(t.amount)));
       return button([div('grow',t.status==='取消'?span('取消済み　','sub'):null,span(what),small(sub)),
-        t.type==='送金'?null:t.type==='固定費なし'?span('今月はなし'):num(t.amount),icon('次')],()=>detail(t.id),'row');
+        amount,icon('次')],()=>detail(t.id),'row');
     });
+  }
+  function openList(filters={},report) {
+    listView = {from:page,filters,limit:100,report};
+    go(listPage);
+  }
+  function loadList(scroll,after) {
+    listView.loaded = false;
+    function show(items) {
+      renderList(items,listView.report);
+      listView.report = null;
+      main.scrollTop = scroll;
+      if (after) after();
+    }
+    if (listCache && Date.now()<listCache.until) return show(listCache.items);
+    send('list',{},({items})=>{
+      listCache = {items,until:Date.now()+60000};
+      show(items);
+    });
+  }
+  function renderList(items,report) {
+    const view = listView, f = view.filters;
+    view.loaded = true;
+    const ids = report ? Object.keys(report.summary.people) : book.members.map(m=>m.id);
+    const months = RecordList.months(items,f.month);
+    // 押した月では集計時の明細を使う。全期間では月を移った行を二重に数えない。
+    const reportRows = report?.transactions.slice().reverse();
+    const used = new Map();
+    for (const t of items) if (t.type!=='送金') used.set(String(t.categoryId),t.categoryName);
+    if (f.category!=null && !used.has(f.category)) used.set(f.category,category(f.category));
+    const categories = new Map(book.categories.filter(c=>c.enabled || used.has(c.id)).map(c=>[c.id,c.name]));
+    for (const [id,text] of used) if (!categories.has(id)) categories.set(id,text || '未分類');
+    const modes = choices([['paid','払った分'],['share','負担した分']],f.share?'share':'paid',
+      v=>changeFilter('share',v==='share'),'links');
+    const summary = attr(div('line'),'aria-live','polite');
+    const note = small('送金は合計に入れていません');
+    const results = div('stack records');
+    function picker(text,key,all,options) {
+      const any = options.some(([id])=>id==='') ? '*' : '';
+      const field = select([[any,all],...options],f[key] ?? any,v=>changeFilter(key,v===any?undefined:v));
+      return label(text,attr(field,'aria-label',text));
+    }
+    const controls = card(div('stack filters',
+      picker('月','month','すべて',months.map(m=>[m,monthText(m)])),
+      picker('人','person','全員',book.members.map(m=>[m.id,m.name])),modes,
+      picker('カテゴリ','category','すべて',[...categories])));
+    const box = checkbox('取消も表示',!!f.cancelled,v=>changeFilter('cancelled',v));
+    main.append(controls,div('card listSummary',summary,box,note),results);
+    function changeFilter(key,value) {
+      f[key] = value;
+      view.limit = 100;
+      refresh();
+    }
+    function refresh() {
+      modes.hidden = !f.person;
+      const source = report && f.month===report.summary.month ? reportRows : items;
+      const {groups,count,total,slot} = RecordList.summarize(source,ids,f);
+      summary.replaceChildren(title('合計 '+yen(total)),span(count+'件'));
+      results.replaceChildren();
+      note.hidden = true;
+      if (!groups.length) return results.append(card('当てはまる記録はありません'));
+      let index = 0, offset = 0, section;
+      const more = button('もっと見る',()=>{
+        view.limit += 100;
+        append(100);
+      },'outline full');
+      function append(left) {
+        while (left && index<groups.length) {
+          const group = groups[index];
+          if (!offset) {
+            section = card(line(title(monthText(group.month)),num(group.total)));
+            results.append(section);
+          }
+          const rows = group.items.slice(offset,offset+left);
+          if (rows.some(t=>t.type==='送金')) note.hidden = false;
+          section.append(...transactions(rows,slot));
+          left -= rows.length;
+          offset += rows.length;
+          if (offset===group.items.length) {index++;offset=0;}
+        }
+        if (more.isConnected) more.remove();
+        if (index<groups.length) results.append(more);
+      }
+      append(view.limit);
+    }
+    refresh();
   }
   function monthPicker() {
     function shift(d) {currentMonth=Core.shiftMonth(currentMonth,d);go(page,false);}
@@ -1049,12 +1212,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     main.append(card(...(data.fixed.length ? data.fixed.map(fixedRow) :
       ['設定から固定費を追加してください。'])),button('固定費の設定',()=>go('固定費の設定'),'outline full'));
   }
-  function chart(rows) {
+  function chart(rows,open) {
     const max = Math.max(1,...rows.map(r=>Math.abs(r.value)));
     return rows.map(r=>{
       const bar = div('bar');
       bar.style.width=Math.abs(r.value)/max*100+'%';
-      return div('chart',line(span(r.label),num(r.value)),div('track',bar));
+      return attr(button([line(span(r.label,'grow'),num(r.value),icon('次')),div('track',bar)],
+        ()=>open({category:r.id}),'chart full'),'aria-label',r.label+' '+yen(r.value));
     });
   }
   function trendChart(rows) {
@@ -1077,12 +1241,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   }
   function report(data) {
     const {summary:s,transactions:tx,trend} = data;
+    const open = filters=>openList({month:s.month,...filters},data);
     const categories = Object.entries(s.categories).map(([id,value])=>({
-      label:category(id,tx.find(t=>t.categoryId===id)?.categoryName),value
+      id,label:category(id,tx.find(t=>t.categoryId===id)?.categoryName),value
     })).sort((a,b)=>b.value-a.value);
     const people = book.members.map(m=>{
       const p = s.people[m.id];
-      return div('row',person(m.id),div('right',line(small('支払額'),num(p.paid)),line(small('負担額'),num(p.share))));
+      const amount = (text,value,share)=>attr(button([span(text),num(value),icon('次')],
+        ()=>open({person:m.id,share}),'line full'),'aria-label',m.name+' '+text+' '+yen(value));
+      return div('row',person(m.id),div('personAmounts',amount('支払額',p.paid,false),amount('負担額',p.share,true)));
     });
     const list = div('');
     function refresh() {
@@ -1091,7 +1258,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
     refresh();
     main.append(monthPicker(),button('年末調整用',()=>go('年末調整用'),'outline full'),
       card(title('支出の合計'),span(yen(s.total),'total')),
-      card(title('カテゴリ別'),...(categories.length?chart(categories):[small('支出を入力すると表示されます。')])),
+      card(title('カテゴリ別'),...(categories.length?chart(categories,open):[small('支出を入力すると表示されます。')])),
       card(title('人別'),...people),trendChart(trend),
       card(title('この月の明細'),checkbox('取消も表示',showCancelled,v=>{showCancelled=v;refresh();}),list));
   }
@@ -1608,6 +1775,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Core;
         Date.now()-lastRead>=60000) boot(page);
   });
   window.addEventListener('hashchange',openLink);
+  window.addEventListener('storage',e=>{
+    if (!token || (e.key!==storageKey && e.key!==null)) return;
+    const saved = savedBook();
+    if (saved.id===deployment && saved.token) return;
+    // 別タブでの消去・切り替えを反映する。新しい保存先は上書きしない。
+    setCheck(null);
+    switching = '';
+    activate(deployment,{id:deployment});
+  });
   openLink();
 })();
 </script>
