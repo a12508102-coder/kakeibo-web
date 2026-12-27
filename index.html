@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eQ66UVL4vAxr33U+BM40QurJf4331qFsm2URgOI2sDM='; style-src 'sha256-qL4cbNCHY9PR6RyFM9avkSysE1UedV7HggFaLkWJu8Q='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GiuKs/6Eq7s8fCvea51NqVFsVnORo+Y1KQymb3Grzq8='; style-src 'sha256-ex9TSbX8FlWGSK3cInujnekRGsFYYHGdGzgpQyzusRQ='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -27,7 +27,7 @@
 * {box-sizing:border-box; min-width:0; overflow-wrap:anywhere}
 body,h1,h2,h3,p {margin:0}
 body {overflow:hidden}
-[hidden],header:empty,nav:empty,#actions:empty,#notice:empty,#progress:empty,.foot:empty {display:none!important}
+[hidden],header:empty,nav:empty,#actions:empty,#notice:empty,#progress:empty,#band:empty,.foot:empty {display:none!important}
 #frame {position:fixed; inset:0 0 auto; margin:0 auto; max-width:520px; height:100%}
 #base,.sheet {display:flex; flex-direction:column; height:100%}
 header,nav,.foot,#actions,.sheetHead,#notice {background:#fff; flex:none}
@@ -89,6 +89,10 @@ svg {width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; 
 .choices.tax {grid-template-columns:1fr}
 .plan {display:grid; gap:14px; padding:14px 0 0}
 .plan + .plan {border-top:1px solid var(--line); margin-top:14px}
+.due {display:grid; grid-template-columns:minmax(0,1fr); gap:8px}
+.duePart {border-top:1px solid var(--line); padding-top:10px}
+.due .num {flex:none; max-width:100%; white-space:normal; overflow-wrap:anywhere}
+.due .line > button.grow {flex-basis:120px; flex-wrap:nowrap}
 .warnText {color:#7a4a00; background:#fff4e0; border-radius:5px; padding:2px 6px}
 .choice {font-weight:500; padding:7px 3px; border-radius:10px}
 [aria-pressed=true] {color:var(--main); border-color:var(--main); background:var(--tint); box-shadow:inset 0 0 0 1px var(--main); font-weight:700}
@@ -147,6 +151,26 @@ details[open] summary {margin-bottom:8px}
 .records small,.records .sub,.listSummary small {font-size:16px}
 .personAmounts {flex:0 1 188px}
 .personAmounts .num {margin-left:auto}
+.mark svg {width:16px; height:16px; margin-left:6px; vertical-align:-2px; color:var(--sub)}
+.photos .pair {flex-wrap:nowrap}
+.photos .outline {padding:9px 14px}
+.photos small:not(:empty) {margin-top:6px}
+.thumbs {display:flex; flex-wrap:wrap; gap:8px; margin-top:8px}
+.thumb {width:64px; height:64px; overflow:hidden; border:1px solid var(--line); background:#fff; color:var(--sub); font-size:14px}
+.thumb img {display:block; width:100%; height:100%; object-fit:cover}
+.thumb.wait img {opacity:.45}
+.sheet.viewer {height:96%}
+.viewer .scroll {display:block; padding:0; background:#17202a}
+.photoView {display:block; width:100%; max-width:none; border-radius:0}
+.photoView.large {width:max-content}
+.photoView img {display:block; width:100%; margin:0}
+.photoView.large img {width:auto; max-width:none}
+#band {flex:none; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 14px; min-height:38px;
+  padding:5px var(--gap); border-top:1px solid var(--line); background:var(--tint); color:var(--main); font-size:15px}
+#band > span {flex:1 1 150px}
+#band > div {display:flex; gap:16px; margin-left:auto}
+#band .text {flex:none; min-width:48px}
+#band.failed {background:#fff1ef; color:var(--error)}
 nav,#actions,.foot,#notice {border-top:1px solid var(--line)}
 nav {display:grid; grid-template-columns:repeat(5,1fr); padding:5px 4px}
 nav button {display:flex; align-items:center; justify-content:center; gap:3px; flex-direction:column; font-size:13px; min-height:54px; color:var(--sub)}
@@ -177,7 +201,7 @@ nav .add,nav .add:active {background:var(--main);color:white}
 @media (max-height:480px) {
   header {display:none}
 }
-#base.compact nav,#base.compact header {display:none}
+#base.compact nav,#base.compact header,#base.compact #band {display:none}
 </style>
 </head>
 <body>
@@ -343,6 +367,7 @@ var Core = (function () {
       var group = groups.get(key);
       group.total += t.amount;
       var item = {id: t.id, date: t.date, memo: t.memo, categoryId: t.categoryId, amount: t.amount};
+      if (t.photos) item.photos = t.photos;
       if (categories && !categories.some(c => c.id === t.categoryId)) item.categoryName = t.categoryName;
       group.items.push(item);
     });
@@ -370,6 +395,172 @@ var Core = (function () {
     }
     return result;
   }
+  function lastDay(month) {
+    var y = Number(month.slice(0, 4)), m = Number(month.slice(5));
+    if (m === 2) return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28;
+    return [4, 6, 9, 11].includes(m) ? 30 : 31;
+  }
+  function validMonth(m) {
+    return typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m >= '2020-01';
+  }
+  function validDue(value) {
+    return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value) &&
+      value >= '0001' && Number(value.slice(8)) <= lastDay(value.slice(0, 7));
+  }
+  function dayIn(month, day) {
+    return month + '-' + String(Math.min(day, lastDay(month))).padStart(2, '0');
+  }
+  function dueLimit(today) {
+    var month = today.slice(0, 7), overflow = Number(today.slice(8)) + 14 - lastDay(month);
+    return overflow > 0 ? dayIn(shiftMonth(month, 1), overflow) : dayIn(month, 31);
+  }
+  function fixedDue(f, month, ids) {
+    if (!ids.includes(f.mainPayerId) || !Number.isInteger(f.dueDay) || f.dueDay < 1 || f.dueDay > 31 ||
+        (f.dueMonth && !['その月', '前の月'].includes(f.dueMonth))) return '';
+    return dayIn(f.dueMonth === '前の月' ? shiftMonth(month, -1) : month, f.dueDay);
+  }
+  function fixedTarget(id, month) { return 'fixed:' + id + ':' + month; }
+  function parseFixedTarget(target) {
+    var match = typeof target === 'string' && /^fixed:([^:]+):(.+)$/.exec(target);
+    return match && validMonth(match[2]) ? {id: match[1], month: match[2]} : null;
+  }
+  function subMember(t, id) { return id !== t.payerId && t.shares[slots.indexOf(id)] > 0; }
+  function dueField(id) { return 'due' + id.slice(1); }
+
+  // 全体の計算はそのまま。明細・月別・保存時も同じ索引と残額計算を使う。
+  function dues(book) {
+    var ids = book.ids, tx = book.tx, fixed = book.fixed || [], today = book.today;
+    var total = settlements(tx, ids), balances = {}, rows = [];
+    ids.forEach(id => { balances[id] = 0; });
+    var items = new Map(fixed.map(f => [f.id, f])), records = new Map(), transfers = new Map(), refunds = new Map();
+    function append(map, key, t) {
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(t);
+    }
+    tx.forEach(function (t) {
+      if (t.status !== '有効') return;
+      if (t.fixedId) records.set(fixedTarget(t.fixedId, t.targetMonth), t);
+      if (t.type === '送金' && t.dueTarget) append(transfers, t.dueTarget, t);
+      if (t.type === '返金') append(refunds, t.originalId, t);
+    });
+    function linked(t, detail) {
+      var direct = transfers.get('tx:' + t.id) || [];
+      if (!t.fixedId) return direct;
+      var target = fixedTarget(t.fixedId, t.targetMonth);
+      // 手編集で同月の支出が重なっても、月あての送金は fixedStatus と同じ最後の1件だけに充てる。
+      return detail || records.get(target) === t ? direct.concat(transfers.get(target) || []) : direct;
+    }
+    function matches(t, from, to) {
+      return t.payerId === from && t.shares[slots.indexOf(to)] === t.amount;
+    }
+    function receivedDate(f, month, part) {
+      var target = fixedTarget(f.id, month), t = records.get(target);
+      var payments = t ? linked(t) : transfers.get(target) || [];
+      return payments.reduce((date, p) => matches(p, part.from, part.to) && p.date > date ? p.date : date, '');
+    }
+    function parts(to, shares, dueFor, payments, returns) {
+      var result = [];
+      ids.forEach(function (from) {
+        var i = slots.indexOf(from), amount = shares && shares[i] || 0;
+        if (from === to || (shares && !amount)) return;
+        var paid = payments.reduce((a, t) => a + (matches(t, from, to) ? t.amount : 0), 0);
+        if (!amount && !paid) return;
+        var net = returns.reduce((a, r) => a + (r.payerId === to ? r.shares[i] : 0), amount);
+        result.push({from, to, due: dueFor(from), amount, paid, rest: Math.max(0, net - paid)});
+      });
+      return result;
+    }
+    function recorded(t) {
+      if (!total.ok || t.type !== '支出') return [];
+      return parts(t.payerId, t.shares, id => {
+        var d = t[dueField(id)];
+        return validDue(d) ? d : '';
+      }, linked(t), refunds.get(t.id) || []);
+    }
+    function planned(f, month) {
+      if (!total.ok || !f || !f.enabled || !validMonth(f.startMonth) || !validMonth(month) || month < f.startMonth) return [];
+      var due = fixedDue(f, month, ids);
+      if (!due) return [];
+      var shares;
+      try { shares = split(f.amount, f.split, ids); }
+      catch (e) { /* 分けられないときも、実際に受け取った分は残す。 */ }
+      return parts(f.mainPayerId, shares, () => due, transfers.get(fixedTarget(f.id, month)) || [], []);
+    }
+    function detail(t) {
+      var dues = recorded(t), result = {dues, transfers: linked(t, true)};
+      if (t.status !== '有効' || !dues.length) return result;
+      var paid = dues.reduce((sum, r) => sum + r.paid, 0), waiting = 0;
+      // 取消後、月あての受け取りだけが設定に沿って支払い待ちに戻る。
+      var f = items.get(t.fixedId);
+      if (paid && f && t.payerId === f.mainPayerId &&
+          !tx.some(x => x !== t && x.status === '有効' && x.fixedId === f.id && x.targetMonth === t.targetMonth)) {
+        waiting = planned(f, t.targetMonth).reduce((sum, r) =>
+          sum + (dues.some(d => d.from === r.from) ? r.paid : 0), 0);
+      }
+      result.cancelAmounts = {ordinary: paid - waiting, waiting};
+      return result;
+    }
+    function active(t) {
+      return t && t.type === '支出' && t.status === '有効';
+    }
+    function forMonth(f, month) {
+      var t = records.get(fixedTarget(f.id, month));
+      if (!t) return planned(f, month);
+      return active(t) ? recorded(t).filter(r => r.due) : [];
+    }
+    // 範囲外や完済した分も、記録・復元の判定では検索できる。
+    function find(target, from) {
+      var match = parseFixedTarget(target), options = [];
+      if (match && items.has(match.id)) options = forMonth(items.get(match.id), match.month);
+      else if (typeof target === 'string' && target.startsWith('tx:')) {
+        var t = tx.find(r => r.id === target.slice(3));
+        if (active(t)) options = recorded(t);
+      }
+      return options.find(r => r.from === from && r.due);
+    }
+    function include(r, t, f, month) {
+      var advance = !t && r.paid > 0;
+      if (!r.due || (!r.rest && !advance)) return;
+      // 支払い前は受け取った実額だけが逆向きの残高になる。
+      var delta = t ? r.rest : -r.paid;
+      balances[r.from] -= delta;
+      balances[r.to] += delta;
+      var categoryId = t ? t.categoryId : f.categoryId;
+      var category = (book.categories || []).find(c => c.id === categoryId);
+      var categoryName = category && category.name || (t && t.categoryName) || '未分類';
+      rows.push(Object.assign({}, r, {txId: t ? t.id : '', fixedId: f ? f.id : '', month: month || '',
+        name: f ? f.name : t.memo || categoryName, categoryId, categoryName, paidDate: t ? t.date : '', advance}));
+    }
+    if (total.ok) {
+      tx.forEach(function (t) {
+        if (!(t.due1 || t.due2 || t.due3 || t.due4 || t.due5) || !active(t)) return;
+        recorded(t).forEach(r => include(r, t, items.get(t.fixedId), t.targetMonth));
+      });
+      // 同月の写しを共用し、今日の範囲への絞り込みは画面で行う。
+      var current = today.slice(0, 7), limit = dueLimit(dayIn(current, 31));
+      var months = new Map();
+      fixed.forEach(function (f) {
+        if (!f.enabled || !validMonth(f.startMonth) || !fixedDue(f, current, ids)) return;
+        for (var m = f.startMonth; validMonth(m) && fixedDue(f, m, ids) <= limit; m = shiftMonth(m, 1))
+          months.set(fixedTarget(f.id, m), [f, m]);
+      });
+      transfers.forEach(function (_, target) {
+        var match = parseFixedTarget(target);
+        if (match && items.has(match.id)) months.set(target, [items.get(match.id), match.month]);
+      });
+      months.forEach(function (pair, target) {
+        if (records.has(target)) return;
+        var plan = planned(pair[0], pair[1]);
+        if (plan.some(r => r.due <= limit || r.paid)) plan.forEach(r => include(r, null, pair[0], pair[1]));
+      });
+      rows.sort((a, b) => a.due.localeCompare(b.due) || String(a.month).localeCompare(String(b.month)) ||
+        String(a.name).localeCompare(String(b.name), 'ja') || ids.indexOf(a.from) - ids.indexOf(b.from));
+    }
+    var ordinary = Object.assign({}, total.balances);
+    ids.forEach(id => { ordinary[id] -= balances[id]; });
+    return {settlements: total, dues: rows, balances, ordinary: {balances: ordinary, proposals: !total.ok ? [] :
+      rows.length ? propose(ordinary) : total.proposals}, find, forMonth, receivedDate, detail};
+  }
   // 保存時はその時点の表、画面では最新の表で名前を引き直す。
   function auditSummary(h, book) {
     var action = h.action, t = h.after, old = h.before;
@@ -396,8 +587,16 @@ var Core = (function () {
     }
     var payer = label(book.members, t.payerId, t.payerName || '未登録');
     var amount = String(t.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '円';
+    if (action === 'setDue') {
+      var id = slots.find(s => (old && old[dueField(s)] || '') !== (t[dueField(s)] || ''));
+      if (!id) return '受け渡しの期限を更新しました。';
+      var field = dueField(id), who = label(book.members, id, id) + 'の分を';
+      if (!t[field]) return who + 'ふだんの分に混ぜました。';
+      return who + t[field] + 'までに受け渡すよう期限を' + (old && old[field] ? '変更しました。' : '付けました。');
+    }
     if (t.type === '送金') {
       var to = slots[t.shares.indexOf(t.amount)];
+      if (action === 'addDueTransfer') return payer + 'から' + label(book.members, to, '未登録') + 'への' + amount + 'の受け渡しを記録しました。';
       return prefix + '送金 ' + amount + '（' + payer + '→' + label(book.members, to, '未登録') + '）';
     }
     var subject = label(book.categories, t.categoryId, t.categoryName || '未分類');
@@ -410,6 +609,7 @@ var Core = (function () {
     return prefix + subject + ' ' + amount + '（支払 ' + payer + '）';
   }
   return {auditSummary, allocate, normalizeRule, split, refund, settlements, propose, monthly, taxYear, taxYears, shiftMonth, fixedStatus, unpaid,
+    dues, validMonth, validDue, dueLimit, fixedDue, fixedTarget, parseFixedTarget, dueField, subMember,
     taxClasses: Object.freeze(classes), slots: Object.freeze(slots)};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -459,6 +659,32 @@ var RecordList = (function (core) {
 })(typeof module==='undefined' ? Core : require('./core.js'));
 if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
 
+// 写真を縮める大きさと画質。描く処理は画面側から受け取る。
+var PhotoSize = (function () {
+  'use strict';
+  const longest = 2400, area = 2000000, letters = 700000;
+  // 細長いレシートの字を残すため、長い辺だけでなく面積でも決める。小さい写真は広げない。
+  function fit(width,height) {
+    const scale = Math.min(1,longest/Math.max(width,height),Math.sqrt(area/(width*height)));
+    return {width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale))};
+  }
+  // draw は大きさを受け取って描き、画質を渡すと base64 を返す関数を返す。
+  function encode(width,height,draw) {
+    let size = fit(width,height);
+    for (let i=0;i<20;i++) {
+      const read = draw(size);
+      for (const quality of [.7,.55,.4]) {
+        const data = read(quality);
+        if (data.length<=letters) return data;
+      }
+      size = {width:Math.max(1,Math.floor(size.width*.8)),height:Math.max(1,Math.floor(size.height*.8))};
+    }
+    throw Error('写真を縮められません');
+  }
+  return {fit,encode};
+})();
+if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
+
 // 家族の家計簿の画面。生成物は直接直さず src を直して作り直してください。
 (function () {
   'use strict';
@@ -494,6 +720,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     集計:'M4 20v-7h3v7zm7 0V4h3v16zm7 0V9h3v11z',
     精算:'M3 7h18l-4-4m4 14H3l4 4',
     設定:'M9 3h6l1 3 3 1 2 4-2 2 1 3-4 4-3-1-3 2-4-2v-3l-3-2V9l3-1z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    写真:'M4 8h4l2-3h4l2 3h4v11H4z M15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    画像:'M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M9 9h.01',
     閉じる:'M5 5l14 14M19 5L5 19', 戻る:'M15 5l-7 7 7 7', 次:'M9 5l7 7-7 7',
     家計簿:'M5 3h15v18H5z M9 3v18M12 8h5m-5 4h4M3 7h3m-3 5h3m-3 5h3'
   };
@@ -525,10 +753,10 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
   function button(text, fn, cls='outline') {
     const b = el('button',cls,text);
     b.type = 'button';
-    b.onclick = () => {
+    b.onclick = e => {
       if (busy || b.disabled || !b.isConnected) return;
       b.focus({preventScroll:true});
-      fn(b);
+      fn(b,e);
     };
     return b;
   }
@@ -603,6 +831,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     const previous = token;
     token = value;
     remember(false,previous);
+    if (value && stopped==='AUTH') resumePhotos();
   }
   function pastedId(text) {
     const value = text.trim();
@@ -622,6 +851,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     listCache = null;
     setAddress(id);
     deployment = id;
+    clearPhotos();
+    loadUnsent();
     token = saved.id===id && typeof saved.token==='string' ? saved.token : '';
     actor = saved.id===id && typeof saved.actor==='string' ? saved.actor : '';
     if (saved.id!==id) remember(true);
@@ -690,9 +921,13 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     noticeTimer = setTimeout(()=>notice.replaceChildren(),undo ? 8500 : 4000);
   }
 
+  const layers = [];
+  const topLayer = () => layers[layers.length-1];
   // スクロール領域と操作欄を分離し、表示できる高さに合わせる。
   const viewport = window.visualViewport;
   function resize() {
+    // 写真を指で広げている間は、枠の大きさを追いかけない。
+    if (viewport?.scale>1 && topLayer()?.photo) return;
     const h = viewport ? viewport.height : window.innerHeight;
     const focused = document.activeElement;
     const typing = focused?.matches?.('input:not([type=checkbox]),textarea');
@@ -714,8 +949,6 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
   resize();
 
   // 確認や再認証の下に、入力中の要素そのものを残しておく。
-  const layers = [];
-  const topLayer = () => layers[layers.length-1];
   function pushBack() {
     if (backReady || !deployment || location.hash!=='#'+deployment) return;
     try { history.pushState({kakeibo:true},'','#'+deployment); backReady=true; } catch { /* 履歴を追加できない場合 */ }
@@ -743,6 +976,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     layer.node.remove();
     layer.previous.hidden = false;
     layer.previous.removeAttribute('aria-hidden');
+    if (layer.photo) resize();
+    placeBand();
     if (layer.origin?.isConnected) layer.origin.focus({preventScroll:true});
   }
   function clearSheets() { while (layers.length) closeSheet(); }
@@ -789,10 +1024,10 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     bytes[8] = (bytes[8]&63)|128;
     return Array.from(bytes,(b,i)=>([4,6,8,10].includes(i)?'-':'')+b.toString(16).padStart(2,'0')).join('');
   }
-  function requestOnce(method,request,finishRequest) {
+  function requestOnce(method,request,finishRequest,limit=30000) {
     const controller = new AbortController();
     let done = false;
-    const timer = setTimeout(()=>{controller.abort();finish(null);},30000);
+    const timer = setTimeout(()=>{controller.abort();finish(null);},limit);
     function finish(r) {
       if (done) return;
       done = true;
@@ -871,7 +1106,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       }
     });
   }
-  function send(action,payload,success,write=false) {
+  function send(action,payload,success,write=false,onStale) {
     const req = {action,payload};
     if (action!=='boot') req.restoreId = book?.backup?.restoreId || '';
     if (write) Object.assign(req,{requestId:uuid(),actorId:actor || 'm1'});
@@ -892,6 +1127,10 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
           listCache = null;
           setCheck(null);
           problem(r.message,()=>boot(),'読み直す',true);
+        } else if (r.code==='SETUP') {
+          problem('スプレッドシートの初期設定を、もう一度実行してください。');
+        } else if (r.code==='STALE' && onStale) {
+          onStale();
         } else if (['CONFLICT','STALE','DUPLICATE_FIXED','BAD_ROWS'].includes(r.code)) {
           listCache = null;
           problem(r.message+' 最新の内容を確認してください。',()=>boot(page),'読み直す');
@@ -979,9 +1218,10 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
         primary('登録する',()=>send('initMembers',{names:fields.map(x=>x.value.trim()).filter(Boolean)},()=>boot(),true))));
     } else if (!lookup('members',actor)) {
       reset('端末');
-      main.append(el('h1','','この端末を使う人'),small('自分の名前を選んでください。'),...deviceButtons());
+      main.append(el('h1','','この端末を使う人'),small('この端末を使う人の名前を選んでください。'),...deviceButtons());
     } else {
       go(next,false);
+      if (unsent.length && !jobs.length) drawBand();
       if (after) after();
     }
   }
@@ -1066,11 +1306,21 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
   }
   function home() {
     backupNotice();
-    const {settlements:s,month,unpaid,recent} = book.home;
+    const {settlements,month,unpaid,recent} = book.home;
+    const rows = visibleDues(book.home), s = rows.length ? {...settlements,...book.home.ordinary} : settlements;
     if (!s.ok) main.append(warning(s));
     const settle = card(line(title('貸し借り'),link('精算へ',()=>go('精算'))));
-    if (s.ok && !s.proposals.length) settle.append(div('row','貸し借りはありません'));
+    if (s.ok && !s.proposals.length) settle.append(div('row',rows.length?'ふだんの分の貸し借りはありません':'貸し借りはありません'));
     for (const p of s.proposals) settle.append(attr(button(directions(p),()=>go('精算'),'row'),'aria-label',route(p)));
+    const limit = Core.dueLimit(book.today), soon = rows.filter(r=>r.rest && r.due<=limit);
+    if (soon.length) settle.append(title('期限つき'));
+    for (const r of soon.slice(0,3)) {
+      const what = r.name+(r.fixedId?' '+Number(r.month.slice(5))+'月分':'');
+      const due = shortDate(r.due).replace('月','/').replace('日','')+'まで';
+      settle.append(button([div('grow',line(span(what),num(r.rest)),line(span(pairName(r)),span(due)),late(r))],
+        ()=>go('精算'),'row'));
+    }
+    if (soon.length>3) settle.append(link('ほか '+(soon.length-3)+'件',()=>go('精算')));
     const amount = button([div('line',title('今月の支出'),icon('次')),span(yen(month.total),'total'),small(monthText(month.month))],
       ()=>{currentMonth=month.month;go('集計');},'card full');
     amount.style.textAlign='left';
@@ -1088,7 +1338,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       const sub = [dateText(t.date),t.payerId && name(t.payerId,t.payerName),t.memo].filter(Boolean).join('　');
       let amount = t.type==='送金' ? null : t.type==='固定費なし' ? span('今月はなし') : num(t.amount);
       if (slot>=0) amount = div('right',t.type==='送金'?null:num(t.shares[slot]),small('全体 '+yen(t.amount)));
-      return button([div('grow',t.status==='取消'?span('取消済み　','sub'):null,span(what),small(sub)),
+      return button([div('grow',t.status==='取消'?span('取消済み　','sub'):null,span(what),photoMark(t),small(sub)),
         amount,icon('次')],()=>detail(t.id),'row');
     });
   }
@@ -1113,6 +1363,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
   function renderList(items,report) {
     const view = listView, f = view.filters;
     view.loaded = true;
+    view.items = items;
     const ids = report ? Object.keys(report.summary.people) : book.members.map(m=>m.id);
     const months = RecordList.months(items,f.month);
     // 押した月では集計時の明細を使う。全期間では月を移った行を二重に数えない。
@@ -1189,6 +1440,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
   }
   function fixedRow(f) {
     const item = lookup('fixed',f.fixedId), t = f.tx;
+    if (f.dues?.length) return fixedDueRow(f,item);
     const note = (f.month===book.today.slice(0,7)?'今月':monthText(f.month))+'分'+(item.day?' ・ '+item.day+'日払い':'');
     return button([div('grow',el('strong','',item.name),small(note)),div('right',
       span(f.status,t?'accent':'warnText'),t?.payerId?person(t.payerId,t.payerName):null,
@@ -1270,32 +1522,185 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     if (!data.groups.length) main.append(card('支出に名義人か分類を付けると表示されます。'));
     for (const group of data.groups) {
       const heading = (group.owner || '名義人なし')+' ・ '+(group.taxClass || '分類なし');
-      const items = group.items.map(t=>button([div('grow',txCategory(t),small(dateText(t.date)),small(t.memo)),
+      const items = group.items.map(t=>button([div('grow',txCategory(t),photoMark(t),small(dateText(t.date)),small(t.memo)),
         num(t.amount),icon('次')],()=>detail(t.id),'row'));
       main.append(el('details','',el('summary','',span(heading),el('div','num accent',yen(group.total))),...items));
     }
   }
+  // 予定だけを今日の範囲に絞る。先に受け取った月は、ほかの人の分も残す。
+  function visibleDues(data) {
+    if (!data.ordinary || !data.dues?.length) return [];
+    const limit = Core.dueLimit(book.today), key = r=>Core.fixedTarget(r.fixedId,r.month);
+    const advances = new Set(data.dues.filter(r=>!r.txId && r.paid>0).map(key));
+    return data.dues.filter(r=>r.txId || r.due<=limit || advances.has(key(r)));
+  }
+  const shortDate = d=>dateText(d).replace(/^\d+年/,'');
+  const pairName = r=>name(r.from)+' → '+name(r.to);
+  const dueTitle = r=>r.name+(r.fixedId?' '+monthText(r.month)+'分':'');
+  const dueMemo = r=>r.fixedId?dueTitle(r):r.name+'の分';
+  const late = r=>r.rest && r.due<book.today ? span('期限を過ぎています','warnText') : null;
+  const receipt = r=>button(actor===r.to?'受け取った':actor===r.from?'渡した':'受け渡しを記録',()=>receive(r),'soft');
+  function recordedPart(t,part) {
+    return {...part,txId:t.id,fixedId:t.fixedId,month:t.targetMonth,
+      name:lookup('fixed',t.fixedId)?.name || t.memo || txCategory(t)};
+  }
+  function fixedPart(f,part) {
+    return {...part,txId:f.tx?.id || '',fixedId:f.fixedId,month:f.month,name:lookup('fixed',f.fixedId)?.name};
+  }
+  function fixedDueRow(f,item) {
+    const t=f.tx, who=t?.payerId || item.mainPayerId;
+    const payLine=line(span(name(who)+'が払う'),span(t?'済み・'+shortDate(t.date):'まだ'),
+      t?link('明細',()=>detail(t.id)):button('支払いを記録',()=>pay(f,item)));
+    const row=div('row',div('full due',line(el('strong','grow',item.name),num(t?t.amount:item.amount)),payLine));
+    for (const part of f.dues) {
+      const r=fixedPart(f,part), date=f.receivedDates?.[r.from];
+      const state=r.rest ? (r.paid || r.rest!==r.amount?'残り '+yen(r.rest):'まだ')+'・'+shortDate(r.due)+'まで' :
+        '済み'+(date?'・'+shortDate(date):'');
+      row.firstChild.append(div('duePart',line(span(pairName(r)),num(r.amount || r.paid)),
+        line(span(state),late(r),r.rest?receipt(r):null)));
+    }
+    return row;
+  }
+  function dueList(rows) {
+    const section=card(title('期限つき')), totals=new Map();
+    for (const r of rows) {
+      const open=()=>{
+        if (!r.fixedId) return detail(r.txId);
+        currentMonth=r.month;
+        go('固定費');
+      };
+      const heading=button([span(dueTitle(r),'grow'),icon('次')],open,'line grow accent');
+      const group=div('plan due',line(heading,r.rest?span((r.paid?'残り ':'')+yen(r.rest),'num'):null),
+        span(pairName(r)+(r.rest && r.paid?'（'+yen(r.amount)+'のうち '+yen(r.paid)+' 受け取り済み）':'')));
+      if (r.advance && !r.rest) {
+        group.append(span('受け取り済み・'+name(r.to)+'の支払い待ち'));
+      } else {
+        group.append(div('',shortDate(r.due)+'まで・',late(r),r.due<book.today?'・':'',name(r.to)+
+          (r.paidDate?'は '+shortDate(r.paidDate)+'に支払い済み':'の支払いはまだ')),
+          line(receipt(r),button('変更',()=>editDue(r))));
+        const key=r.from+':'+r.to;
+        if (!totals.has(key)) totals.set(key,{...r,total:0});
+        totals.get(key).total+=r.rest;
+      }
+      section.append(group);
+    }
+    if (totals.size) section.append(div('plan due',title('これから渡す分の合計'),
+      ...Array.from(totals.values(),r=>line(span(pairName(r)),num(r.total)))));
+    return section;
+  }
+  function receive(r,draft) {
+    const {body,foot}=sheet('受け渡しの記録');
+    const defaultMemo=r.fixedId?dueTitle(r):Array.from(r.name).slice(0,198).join('')+'の分';
+    const sent=money(r.rest), date=day(draft?.date), memo=note(draft?.memo ?? defaultMemo);
+    const result=attr(div(''),'aria-live','polite');
+    if (draft) {
+      sent.field.value=draft.amount;
+      body.append(div('warn','ほかの端末で変わりました。内容を確認してください。'));
+    }
+    const save=primary('記録する',()=>{
+      update();
+      if (save.disabled) return;
+      // 設定どおりの固定費は月あてにし、支出の取消後も先渡しとして残す。
+      const f=lookup('fixed',r.fixedId);
+      const monthly=f?.enabled && f.startMonth<=r.month && f.mainPayerId===r.to && f.dueDay;
+      const target=!r.txId || monthly ? {fixedId:r.fixedId,month:r.month} : {txId:r.txId};
+      const {to,due,paid,rest}=r;
+      change('addDueTransfer',{...target,memberId:r.from,rest,expected:{to,due,paid,txId:r.txId},
+        amount:sent.read(),date:date.read(),memo:memo.read()},pairName(r)+' '+yen(sent.read())+'を記録しました',
+        ()=>reloadDue(r,{amount:sent.field.value,date:date.read(),memo:memo.read()}));
+    });
+    function update() {
+      const n=sent.read();
+      const error=!r.rest?'この分の受け渡しはできません。':n>r.rest?
+        '多く渡した分は、下の「ほかの受け渡し」で記録してください':!validMoney(n)?moneyError:'';
+      save.disabled=!!error;
+      result.className=error?'error':'';
+      result.textContent=error || '残り '+yen(r.rest)+' → '+yen(r.rest-n);
+    }
+    sent.field.oninput=update;
+    update();
+    body.append(title(dueTitle(r)+'　'+pairName(r)),sent.node,date.node,memo.node,result,
+      span('ふだんの分の貸し借りは変わりません'));
+    foot.append(save);
+  }
+  function reloadDue(r,draft) {
+    const show=next=>showBook(page,()=>receive(next || {...r,rest:0},draft));
+    send('boot',{fresh:true},data=>{
+      if (book.backup?.restoreId!==data.backup?.restoreId) return boot();
+      book=data;
+      const latest=data.home.dues?.find(x=>x.from===r.from && (r.txId ? x.txId===r.txId :
+        x.fixedId===r.fixedId && x.month===r.month));
+      if (latest || r.txId) return show(latest);
+      // 遠い月は、先渡しの取消でホームの範囲外に戻ることがある。
+      send('month',{month:r.month},data=>{
+        const f=data.fixed.find(x=>x.fixedId===r.fixedId), part=f?.dues?.find(x=>x.from===r.from);
+        show(part && fixedPart(f,part));
+      });
+    });
+  }
+  function mixPreview(r,ordinary) {
+    const next={...ordinary.balances};
+    next[r.from]-=r.rest;
+    next[r.to]+=r.rest;
+    const plans=Core.propose(next);
+    const describe=rows=>rows.map(p=>route(p)).join('、') || '貸し借りはありません';
+    const before=ordinary.proposals, a=before[0], b=plans[0];
+    const same=before.length===1 && plans.length===1 && a.fromId===b.fromId && a.toId===b.toId;
+    return 'ふだんの分　'+describe(before)+' → '+(same?yen(b.amount):describe(plans));
+  }
+  function editDue(r,data) {
+    if (!r.txId) {
+      const {body}=sheet('変更');
+      body.append(span('期限は固定費の設定で決まります'),button('固定費の設定へ',()=>boot('固定費の設定',()=>{
+        const item=lookup('fixed',r.fixedId);
+        if (item) masterEdit('固定費の設定',item);
+      })));
+      return;
+    }
+    if (!data) return send('txDetail',{id:r.txId},latest=>{
+      const part=latest.dues?.find(x=>x.from===r.from);
+      if (!part?.due || latest.tx.status!=='有効') return problem('ほかの端末で変わりました',()=>boot(page),'読み直す');
+      editDue(recordedPart(latest.tx,part),latest);
+    });
+    const {body,foot}=sheet(r.due?'期限の変更':'期限をつける');
+    const field=input(r.due || book.today,'date'), p={...rev(data.tx),memberId:r.from};
+    body.append(title(dueTitle(r)+'　'+pairName(r)+' '+yen(r.amount)),label('期限',field));
+    foot.append(primary('保存する',()=>{
+      if (!Core.validDue(field.value)) return problem('期限の日付を確認してください。');
+      change('setDue',{...p,due:field.value},'期限を保存しました');
+    }));
+    if (r.due && data.ordinary) body.append(card(stack(span(mixPreview(r,data.ordinary)),
+      span('お金の記録は変わりません。明細からいつでも期限を付け直せます'),
+      button('期限を外して、ふだんの分に混ぜる',()=>change('setDue',
+        {...p,due:'',rest:r.rest,expectedBalances:data.ordinary.balances},'ふだんの分に混ぜました')))));
+  }
   function settlements(s) {
     if (!s.ok) main.append(warning(s));
     else {
+      const rows = visibleDues(s);
+      if (rows.length) {
+        main.append(dueList(rows),title('ふだんの分'));
+        s = {...s,...s.ordinary};
+      }
       const proposal = card(title('送金案'));
+      const expectedBalances = s.ordinary?.balances;
       if (!s.proposals.length) proposal.append(div('row','貸し借りはありません'));
       for (const p of s.proposals) {
         const amount = Math.min(p.amount,99999999);
         const plan = {...p,amount};
-        const record = primary('送金した',()=>confirmTransfer(plan,s.basis));
+        const record = primary('送金した',()=>confirmTransfer(plan,s.basis,expectedBalances));
         proposal.append(div('plan',attr(attr(directions(plan,true),'role','group'),'aria-label',route(plan,true)),
           p.amount>amount?small('一度に記録できる上限まで分けて送金してください。'):null,record));
       }
-      main.append(proposal,button('ほかの受け渡しを記録',()=>otherTransfer(s),'outline full'));
-      main.append(card(title('残高'),...book.members.map(m=>{
+      main.append(proposal,button('ほかの受け渡しを記録',()=>otherTransfer({...s,expectedBalances}),'outline full'));
+      main.append(card(title(rows.length?'ふだんの分の残高':'残高'),...book.members.map(m=>{
         const n=s.balances[m.id];
         return div('row',person(m.id),div('right',small(n>0?'受け取る':n<0?'払う':'精算済み'),num(Math.abs(n))));
       })));
     }
     main.append(card(title('送金の履歴'),...(s.transfers.length?transactions(s.transfers):[small('送金するとここに残ります。')])));
   }
-  function otherTransfer({balances,basis}) {
+  function otherTransfer({balances,basis,expectedBalances}) {
     const members=book.members, ids=Object.keys(balances);
     function reloadMembers() {
       problem('メンバーが変わりました。最新の内容を確認してください。',()=>boot(page),'読み直す');
@@ -1316,7 +1721,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       const amount=sent.read();
       if (!validMoney(amount)) return problem(moneyError);
       if (!preview || preview.amount!==amount) return update();
-      change('addTransfer',{...preview,date:date.read(),memo:memo.read(),basis,force:true},
+      change('addTransfer',{...preview,date:date.read(),memo:memo.read(),basis,expectedBalances,force:true},
         route(preview)+'を記録しました');
     });
     function update() {
@@ -1345,7 +1750,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     update();
     body.append(from.node,to.node,sent.node,date.node,memo.node,result,save);
   }
-  function confirmTransfer(plan,basis) {
+  function confirmTransfer(plan,basis,expectedBalances) {
     const sent = money(plan.amount,'実際に送った金額'), date = day(book.today,null,'送金日');
     const hint = attr(small(''),'aria-live','polite');
     sent.node.append(hint);
@@ -1358,20 +1763,24 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     ask('送金の確認',stack(title('送金案　'+route(plan,true)),sent.node,date.node),'送金を記録する',()=>{
       const amount = sent.read();
       if (!validMoney(amount)) return problem(moneyError);
-      change('addTransfer',{...plan,amount,date:date.read(),basis},yen(amount)+'の送金を記録しました');
+      change('addTransfer',{...plan,amount,date:date.read(),basis,expectedBalances},yen(amount)+'の送金を記録しました');
     });
   }
-  function change(action,payload,message) {
+  function change(action,payload,message,onStale) {
     send(action,payload,()=>{
       if (page==='入力' && action==='cancelTx') clearSheets();
       else go(page,false);
       flash(message);
-    },true);
+    },true,onStale);
   }
-  function cancel(t) {
+  function cancel(t,cancelAmounts) {
+    const {ordinary,waiting}=cancelAmounts || {};
+    const notes=[];
+    if (waiting) notes.push(span('受け渡し済みの '+yen(waiting)+'は、支払い待ちに戻ります'));
+    if (ordinary) notes.push(span('受け渡し済みの '+yen(ordinary)+'は、ふだんの分の貸し借りに入ります'));
     ask('取消の確認',stack(span(dateText(t.date)),title(t.type==='送金'?route(transfer(t),true):
-      (t.categoryId?txCategory(t):t.type)+' '+yen(t.amount)),span('この記録を取り消しますか？')),
-      '取り消す',()=>change('cancelTx',rev(t),'取り消しました'),true);
+      (t.categoryId?txCategory(t):t.type)+' '+yen(t.amount)),span('この記録を取り消しますか？'),...notes),
+      '取り消す',()=>change('cancelTx',{...rev(t),cancelAmounts},'取り消しました'),true);
   }
   function historyList(rows) {
     if (!rows.length) return card('記録すると変更の履歴が表示されます。');
@@ -1383,9 +1792,324 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       return h.target==='取引' && page==='変更の履歴'?button([desc,icon('次')],()=>detail(h.targetId),'row'):div('row',desc);
     }));
   }
-  function detail(id) {
-    send('txDetail',{id},({tx:t,refunds,history:logs})=>{
-      const {body,foot}=sheet('記録の明細');
+  function detailDues(data) {
+    const rows=data.dues.map(part=>recordedPart(data.tx,part));
+    if (!rows.some(r=>r.due || r.paid) && !visibleDues(book.home).length) {
+      return button('期限をつける',()=>{
+        if (rows.length===1) return editDue(rows[0],data);
+        const {body}=sheet('受け渡し');
+        for (const r of rows) body.append(button(pairName(r)+' '+yen(r.amount),()=>editDue(r,data)));
+      },'outline full');
+    }
+    const section=card(title('受け渡し'));
+    for (const r of rows) {
+      const group=div('plan due',line(span(pairName(r)),num(r.amount)));
+      if (r.due) group.append(line(span(shortDate(r.due)+'まで'),late(r),span('残り '+yen(r.rest))));
+      if (r.paid) group.append(span(yen(r.paid)+' 受け取り済み'));
+      group.append(line(r.due && r.rest?receipt(r):null,button(r.due?'変更':'期限をつける',()=>editDue(r,data))));
+      section.append(group);
+    }
+    return section;
+  }
+  // 写真。お金の記録を先に保存し、写真だけを裏で1枚ずつ送る。端末には保存しない。
+  const photoLimit = 5;
+  let shrinking = Promise.resolve();
+  let jobs = [], uploading, stopped = '', sent = 0, lost = '', returned = 0, bandTimer, bandHost;
+  const band = attr(div(),'role','status');
+  band.id = 'band';
+  const queued = photo => jobs.some(j=>j.photo===photo);
+  // 帯は下メニューの上か、開いている明細の操作欄の上に出す。確認の窓には混ぜない。
+  function placeBand() {
+    const layer = layers.slice().reverse().find(x=>x.band);
+    const host = layer?.node || base;
+    if (host!==bandHost) host.insertBefore(band,layer?.foot || actions);
+    bandHost = host;
+  }
+  placeBand();
+  function showBand(text,...links) {
+    clearTimeout(bandTimer);
+    band.className = stopped || lost ? 'failed' : '';
+    const parts = text ? [span(text)] : [];
+    if (links.length) parts.push(div('',...links));
+    band.replaceChildren(...parts);
+    if (text && !jobs.length && !links.length) bandTimer = setTimeout(()=>showBand(),4000);
+  }
+  function drawBand() {
+    const left = jobs.length;
+    if (stopped) showBand('写真を'+left+'枚送れませんでした',link('もう一度',()=>{
+      if (stopped!=='AUTH') return resumePhotos();
+      setToken('');
+      login(()=>{});
+    }),link('やめる',()=>ask('写真を付けない','送れていない写真'+left+'枚を付けずに終えますか？','付けない',()=>{
+      closeSheet();
+      stopped = '';
+      dropJobs(()=>true);
+      nextPhoto();
+    },true)));
+    else if (left) showBand('写真を送っています（'+(sent+1)+'/'+(sent+left)+'）');
+    else {
+      if (lost) showBand(lost,link('閉じる',()=>{lost='';drawBand();}));
+      else if (unsent.length) showBand('前回、写真を送り終える前に閉じました',link('記録を見る',()=>{
+        const [id] = unsent;
+        detail(id,()=>forgetUnsent([id]));
+      }),link('閉じる',()=>forgetUnsent(unsent)));
+      else showBand(sent?'写真を付けました':'');
+      sent = 0;
+    }
+  }
+  // 送り終える前に閉じられたことを次に開いたときに知らせるため、記録の番号だけを残す。写真は残さない。
+  const unsentKey = 'kakeibo-family:photos';
+  let unsent = [];
+  function loadUnsent() {
+    unsent = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(unsentKey) || 'null');
+      if (saved?.id===deployment && Array.isArray(saved.ids)) unsent = saved.ids;
+    } catch { /* 読めない端末では知らせない */ }
+  }
+  function saveUnsent() {
+    const ids = [...new Set([...unsent,...jobs.map(j=>j.id)])];
+    try {
+      if (ids.length) localStorage.setItem(unsentKey,JSON.stringify({id:deployment,ids}));
+      else localStorage.removeItem(unsentKey);
+    } catch { /* 保存できない端末では知らせない */ }
+  }
+  function forgetUnsent(ids) {
+    unsent = unsent.filter(id=>!ids.includes(id));
+    saveUnsent();
+    drawBand();
+  }
+  function clearPhotos() {
+    dropJobs(()=>true);
+    uploading = null;
+    stopped = lost = '';
+    sent = 0;
+    showBand();
+  }
+  function dropJobs(test) {
+    const dropped = jobs.filter(test);
+    jobs = jobs.filter(j=>!dropped.includes(j));
+    for (const {photo} of dropped) {photo.dropped=true;photo.changed?.();}
+  }
+  function resumePhotos() {
+    stopped = '';
+    nextPhoto();
+  }
+  function sendPhotos(id,photos) {
+    if (!photos.length) return;
+    const restoreId = book.backup?.restoreId || '';
+    for (const photo of photos) jobs.push({id,photo,restoreId,requestId:uuid(),actorId:actor || 'm1'});
+    stopped = ''; // 今の操作が通ったので、止まっていた分も続ける
+    nextPhoto();
+  }
+  function nextPhoto() {
+    saveUnsent();
+    drawBand();
+    const job = jobs[0], photo = job?.photo;
+    if (!job || uploading || stopped) return;
+    if (photo.failed) {
+      lost = '使えない写真は付けませんでした';
+      dropJobs(j=>j===job);
+      return nextPhoto();
+    }
+    if (!photo.data) return; // 縮め終わったら続ける
+    const used = token;
+    uploading = job;
+    requestOnce('api',{action:'addPhoto',payload:{id:job.id,photoId:photo.id,data:photo.data},token,
+      restoreId:job.restoreId,requestId:job.requestId,actorId:job.actorId},r=>{
+      if (uploading!==job) return; // 合言葉を消した後や、別の家計簿へ切り替えた後に届いた
+      uploading = null;
+      if (r?.ok) {
+        photo.saved = true;
+        jobs.shift();
+        sent++;
+        markPhoto(job.id,photo.id,true);
+        photo.changed?.();
+      } else if (['INVALID','NOT_FOUND','RESTORED'].includes(r?.code)) {
+        lost = r.code==='RESTORED' ? '家計簿が戻されたため、写真は付けませんでした' :
+          r.message==='この記録には写真を付けられません。' ? '記録が取り消されたため、写真は付けませんでした' : r.message;
+        dropJobs(j=>j.id===job.id);
+      } else if (!r && Date.now()-returned<10000) returned = 0; // 画面へ戻った直後に届いた、前の通信の切れ
+      else if (r?.code!=='AUTH' || !token || token===used) stopped = r?.code || '通信';
+      nextPhoto();
+    },90000);
+  }
+  window.addEventListener('beforeunload',e=>{
+    if (!jobs.length) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+
+  function photoMark(t) {
+    const node = attr(attr(el('span','mark',icon('写真')),'role','img'),'aria-label','写真あり');
+    node.tx = t;
+    node.hidden = !t.photos?.length;
+    return node;
+  }
+  // 開いたままの一覧の印だけを変える。裏で届いた古い home で、後の保存を巻き戻さない。
+  function markPhoto(id,photoId,added) {
+    listCache = null;
+    const marks = [...frame.querySelectorAll('.mark')].filter(m=>m.tx.id===id);
+    const same = new Set([...marks.map(m=>m.tx),...book.home.recent,...(listView?.items || [])].filter(t=>t.id===id));
+    for (const t of same) t.photos = (t.photos || []).filter(x=>x!==photoId).concat(added?photoId:[]);
+    for (const m of marks) m.hidden = !m.tx.photos.length;
+  }
+
+  // 描き直して縮める。撮影場所などの付いた情報はここで消える。
+  function shrink(file) {
+    return new Promise((done,fail)=>{
+      const reader = new FileReader(), head = 'data:image/jpeg;base64,';
+      reader.onerror = fail;
+      reader.onload = ()=>{
+        const picture = new Image();
+        picture.onerror = fail;
+        picture.onload = ()=>{
+          const canvas = el('canvas');
+          try {
+            done(PhotoSize.encode(picture.naturalWidth,picture.naturalHeight,({width,height})=>{
+              canvas.width = width;
+              canvas.height = height;
+              const pen = canvas.getContext('2d');
+              pen.imageSmoothingQuality = 'high';
+              pen.fillStyle = '#fff';
+              pen.fillRect(0,0,width,height);
+              pen.drawImage(picture,0,0,width,height);
+              return quality=>{
+                const url = canvas.toDataURL('image/jpeg',quality);
+                if (!url.startsWith(head+'/9j/')) throw Error('写真を変換できません');
+                return url.slice(head.length);
+              };
+            }));
+          } catch (e) { fail(e); }
+          canvas.width = canvas.height = 0; // スマホのメモリをすぐ空ける
+        };
+        picture.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function pickPhoto(file) {
+    const photo = {id:uuid()};
+    shrinking = shrinking.then(()=>photo.dropped?null:shrink(file)).then(data=>{photo.data=data;},()=>{photo.failed=true;})
+      .then(()=>{
+        photo.changed?.();
+        if (jobs[0]?.photo===photo) nextPhoto();
+      });
+    return photo;
+  }
+  function photoImage(photo) {
+    const picture = el('img');
+    picture.alt = '';
+    picture.src = 'data:image/jpeg;base64,'+photo.data;
+    return picture;
+  }
+  // 入力と明細で使う段。open は押した写真、picked は選んだ直後の写真を受け取る。
+  function photoFields(photos,heading,open,picked) {
+    const thumbs = div('thumbs'), hint = attr(small(''),'role','status');
+    function picker(text,key,accept,camera) {
+      const field = input('','file');
+      field.accept = accept;
+      field.hidden = true;
+      if (camera) attr(field,'capture','environment');
+      else field.multiple = true;
+      field.onchange = ()=>{
+        const files = [...field.files], room = photoLimit-photos.length;
+        field.value = ''; // 同じ写真をもう一度選べるようにする
+        hint.textContent = files.length>room ? '写真は'+photoLimit+'枚までです' : '';
+        const added = files.slice(0,room).map(pickPhoto);
+        photos.push(...added);
+        follow(added);
+        if (picked && added.length) picked(added);
+        draw();
+      };
+      return [attr(button([icon(key),text],()=>field.click()),'aria-label','写真を'+text),field];
+    }
+    // Android は capture が無いとカメラを選べないことがあるので、入り口を2つに分ける。
+    const pickers = div('pair',...picker('撮る','写真','image/*',true),
+      ...picker('選ぶ','画像','image/jpeg,image/png,image/webp'));
+    function draw() {
+      for (const photo of photos.slice()) {
+        if (!photo.failed && !photo.dropped) continue;
+        if (photo.failed && !queued(photo)) hint.textContent = 'この写真は使えません';
+        photos.splice(photos.indexOf(photo),1);
+      }
+      thumbs.replaceChildren(...photos.map((photo,i)=>{
+        if (photo.data) photo.picture = photo.picture || photoImage(photo);
+        const wait = queued(photo);
+        const state = wait ? ' 送っています' : photo.data ? '' : photo.missing ? ' もう一度読み込む' : ' 用意しています';
+        return attr(button(photo.data?photo.picture:photo.missing?'もう一度':'…',()=>{
+          if (photo.data || photo.missing) open(photo);
+        },'thumb'+(wait?' wait':'')),'aria-label','写真'+(i+1)+state);
+      }));
+      thumbs.hidden = !photos.length;
+      pickers.hidden = photos.length>=photoLimit;
+    }
+    // 開き直したときは、新しい段だけが変化を受け取る。
+    function follow(list) {for (const photo of list) photo.changed = draw;}
+    follow(photos);
+    draw();
+    return {node:div('photos',line(heading,pickers),thumbs,hint),pickers,draw};
+  }
+  function viewPhoto(photo,remove) {
+    const layer = sheet('写真'), {node,body,foot} = layer;
+    layer.photo = true;
+    node.className = 'sheet viewer';
+    body.append(attr(button(photoImage(photo),(b,e)=>{
+      // 押した所が指の下に残るように、実寸と全体を切り替える。
+      const old = b.getBoundingClientRect(), large = b.className==='photoView';
+      b.className = large ? 'photoView large' : 'photoView';
+      attr(b,'aria-label',large?'画面に合わせる':'実寸で見る');
+      const now = b.getBoundingClientRect();
+      body.scrollLeft += now.left-e.clientX+(e.clientX-old.left)/old.width*now.width;
+      body.scrollTop += now.top-e.clientY+(e.clientY-old.top)/old.height*now.height;
+    },'photoView'),'aria-label','実寸で見る'));
+    if (remove) foot.append(button('この写真を外す',remove,'outline full'));
+  }
+  function detailPhotos(t) {
+    const photos = (t.photos || []).map(id=>({id,saved:true}));
+    // 送っている途中で開き直したときも、同じ写真を並べる。
+    for (const {id,photo} of jobs) if (id===t.id && !photos.some(p=>p.id===photo.id)) photos.push(photo);
+    const editable = book.photos && t.status==='有効' && t.type!=='固定費なし';
+    if (!photos.length && !editable) return;
+    const key = photo=>({id:t.id,photoId:photo.id});
+    const strip = photoFields(photos,title('写真'),photo=>{
+      if (!photo.data) return send('photo',key(photo),({data})=>{photo.data=data;strip.draw();});
+      viewPhoto(photo,editable && photo.saved && (()=>ask('写真を外す','この写真を外しますか？','外す',
+        ()=>send('removePhoto',key(photo),()=>{
+          closeSheet();
+          closeSheet();
+          photo.dropped = true;
+          strip.draw();
+          markPhoto(t.id,photo.id,false);
+          if (!jobs.length) showBand('写真を外しました');
+        },true),true)));
+    },added=>sendPhotos(t.id,added));
+    if (!editable) strip.pickers.remove();
+    let loading = 0;
+    function load() {
+      while (loading<2) {
+        const photo = photos.find(p=>p.saved && !p.data && !p.asked);
+        if (!photo) return;
+        photo.asked = true;
+        loading++;
+        requestOnce('api',{action:'photo',payload:key(photo),token,restoreId:book.backup?.restoreId || ''},r=>{
+          loading--;
+          if (!strip.node.isConnected) return;
+          if (r?.ok) photo.data = r.data.data;
+          else photo.missing = true;
+          strip.draw();
+          load();
+        });
+      }
+    }
+    return {node:card(strip.node),load};
+  }
+  function detail(id,after) {
+    send('txDetail',{id},data=>{
+      const {tx:t,refunds,history:logs,dueSource}=data;
+      const layer=sheet('記録の明細'),{body,foot}=layer;
+      layer.band=true;
+      placeBand();
       const info=card(title(t.type+(t.status==='取消'?' ・ 取消済み':'')),span(yen(t.amount),'total'));
       function row(key,value) {if (value) info.append(div('row',small(key),div('right',value)));}
       if (t.type==='送金') row('送金',route(transfer(t),true));
@@ -1403,9 +2127,19 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       row('入力日時',timeText(t.createdAt));
       if (t.rev>1) {row('更新した人',person(t.updatedBy,recordedName(t.updatedBy)));row('更新日時',timeText(t.updatedAt));}
       body.append(info);
+      const photos=detailPhotos(t);
+      if (photos) {body.append(photos.node);photos.load();}
       if (t.split) body.append(title('分け方 ・ '+methods[t.split.method]));
       body.append(card(title('各人の負担'),...book.members.map(m=>div('row',person(m.id),
         t.split?.method==='ratio'?small((t.split.values[m.id]||0)+'%'):null,num(t.shares[Core.slots.indexOf(m.id)])))));
+      if (t.type==='支出' && t.status==='有効' && data.dues?.length) body.append(detailDues(data));
+      if (t.type==='送金' && t.dueTarget) {
+        const f=Core.parseFixedTarget(t.dueTarget);
+        const what=dueSource?dueMemo(recordedPart(dueSource,{})):f?
+          (lookup('fixed',f.id)?.name || '固定費')+' '+monthText(f.month)+'分':'元の支出を確認できません';
+        body.append(card(title('受け渡し'),span(what),
+          dueSource?button('元の支出を開く',()=>detail(dueSource.id),'outline full'):null));
+      }
       if (t.originalId) body.append(button('元の支出を開く',()=>detail(t.originalId),'outline full'));
       if (refunds.length) body.append(card(title('返金'),...transactions(refunds)));
       body.append(title('変更の履歴'),historyList(logs));
@@ -1419,9 +2153,10 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
           if (allowed) buttons.append(button('直す',()=>edit(t)));
           if (remaining>0) buttons.append(button('返金を記録',()=>refund(t,remaining),'soft'));
         }
-        if (allowed) buttons.append(button('取消',()=>cancel(t),'danger'));
+        if (allowed) buttons.append(button('取消',()=>cancel(t,data.cancelAmounts),'danger'));
       }
       if (buttons.firstChild) foot.append(buttons);
+      if (after) after();
     });
   }
 
@@ -1503,7 +2238,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
         button(m.name,()=>{owner.value=m.name;},'choice'))),div('',span('分類','label'),field)));
     return {node,read:()=>({owner:owner.value,taxClass:type})};
   }
-  function splitFields(amount,initial,save,original) {
+  function splitFields(amount,initial,save,original,terms) {
     const members = book.members;
     const ids = members.map(m=>m.id);
     let method = initial?.method || 'equal';
@@ -1546,6 +2281,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       status.textContent = message || (shares?'合計 '+yen(total):'金額を入れると負担額が分かります。');
       status.className = message?'warn':'sub';
       save.disabled=!!message;
+      if (terms) terms.update(shares,!!message);
       const rest = !equal && !invalid ? left() : 0;
       for (const id of ids) {
         const {output,field}=outputs[id];
@@ -1588,16 +2324,16 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     return {node,read};
   }
   // 支出・編集・定型入力・固定費の設定で同じ入力部品を使う。
-  function expenseFields(data,save,kind='支出') {
+  function expenseFields(data,save,kind='支出',terms,photos) {
     const fixed=kind==='固定費', favorite=kind==='よく使う';
     const amount=money(data.amount), who=payer(data.payerId,'支払った人',favorite), date=day(data.date,data.targetMonth);
-    const memo=note(data.memo), tax=taxFields(data), split=splitFields(amount,data.split,save,data);
+    const memo=note(data.memo), tax=taxFields(data), split=splitFields(amount,data.split,save,data,terms);
     let cat=data.categoryId;
     const list=book.categories.filter(c=>c.enabled || c.id===cat).map(c=>[c.id,c.name]);
     const categories=div('',span('カテゴリ','label'),choices(list,cat,v=>{cat=v;}));
     if (!list.length) categories.append(small('設定からカテゴリを追加してください。'));
     const node=stack(amount.node,categories,fixed?null:who.node,fixed || favorite?null:date.node,
-      fixed?null:memo.node,split.node,tax.node);
+      fixed?null:memo.node,photos,split.node,tax.node);
     function read(optional=favorite) {
       const n=amount.read();
       if ((!optional || amount.field.value) && !validMoney(n)) {
@@ -1614,7 +2350,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     }
     return {node,read};
   }
-  function entry(data={}) {
+  function entry(data={},photos=[]) {
     const save=primary('保存する',()=>{
       const p=form.read();
       if (!p) return;
@@ -1622,9 +2358,15 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
         const t={...p,...rev(result),categoryName:category(p.categoryId),type:'支出'};
         go('入力',false);
         flash(t.categoryName+' '+yen(p.amount)+'を保存しました',()=>cancel(t));
+        sendPhotos(t.id,photos);
       },true);
     });
-    const form=expenseFields(data,save);
+    const strip=book.photos && photoFields(photos,span('写真','label'),photo=>viewPhoto(photo,()=>{
+      photo.dropped=true;
+      closeSheet();
+      strip.draw();
+    }));
+    const form=expenseFields(data,save,'支出',null,strip?.node);
     if (unavailable && !main.firstChild) main.append(div('warn','この端末では次回も合言葉が必要です。'));
     const favorites=div('');
     function showFavorites(expanded=false,addedId) {
@@ -1635,7 +2377,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       const items=expanded?ordered:ordered.slice(0,6);
       const links=div('links',...items.map(f=>button(f.name,()=>{
         main.replaceChildren();
-        entry(f.content);
+        entry(f.content,photos); // 選んだ写真は残す
         main.scrollTop=0;
       },'soft')));
       if (items.length<book.favorites.length) links.append(link('もっと見る',()=>showFavorites(true,addedId)));
@@ -1674,8 +2416,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
   }
   function pay(f,item) {
     const {body,foot}=sheet('固定費の支払い');
-    const key={fixedId:f.fixedId,month:f.month};
-    const amount=money(item.amount),who=payer(),date=day(null,f.month),memo=note();
+    const key={fixedId:f.fixedId,month:f.month,fixedRev:item.rev};
+    const amount=money(item.amount),who=payer(item.mainPayerId),date=day(null,f.month),memo=note();
     const save=primary('記録する',()=>change('payFixed',{...key,amount:amount.read(),payerId:who.read(),
       date:date.read(),memo:memo.read(),split:split.read()},'固定費を記録しました'));
     const split=splitFields(amount,item.split,save);
@@ -1701,6 +2443,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       button('この端末の合言葉を消す',()=>ask('合言葉を消す','次に使うときは合言葉が必要です。','消す',()=>{
         actor='';
         setToken('');
+        clearPhotos();
+        forgetUnsent(unsent);
         setCheck(null);
         book=null;
         login();
@@ -1733,6 +2477,37 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
     main.append(list);
     if (!members || items.length<5) main.append(primary('追加する',()=>masterEdit(key,{})));
   }
+  function fixedTerms(item,start,save) {
+    const ids=book.members.map(m=>m.id);
+    const who=select([['','決めない'],...ids.map(id=>[id,name(id)])],item.mainPayerId || '',refresh);
+    const days=Array.from({length:31},(_,i)=>[i+1,i===30?'末日':(i+1)+'日']);
+    const day=select([['','なし'],...days],item.dueDay || '',refresh);
+    const month=select(['その月','前の月'].map(v=>[v,v]),item.dueMonth || 'その月',refresh);
+    const picker=(text,field)=>label(text,attr(field,'aria-label',text));
+    const when=picker('いつの月に渡す',month), hint=attr(div(''),'aria-live','polite');
+    const node=stack(picker('主に払う人',who),picker('ほかの人が渡す期限',day),when,hint);
+    let shares,invalid;
+    function read() {
+      return {mainPayerId:who.value,dueDay:Number(day.value) || '',dueMonth:day.value?month.value:''};
+    }
+    function refresh() {
+      const f=read(), missing=!!f.dueDay && !f.mainPayerId;
+      when.hidden=!f.dueDay;
+      save.disabled=invalid || missing;
+      hint.className=missing?'warn':'';
+      hint.textContent=missing?'期限を決めるには、主に払う人を選んでください。':'';
+      hint.hidden=!f.dueDay;
+      if (!shares || !f.dueDay || missing || !Core.validMonth(start.value)) return;
+      const example=start.value>book.today.slice(0,7)?start.value:book.today.slice(0,7);
+      const due=Core.fixedDue(f,example,ids);
+      const amounts=ids.filter(id=>id!==who.value && shares[Core.slots.indexOf(id)]>0)
+        .map(id=>name(id)+'が '+yen(shares[Core.slots.indexOf(id)]));
+      hint.textContent=amounts.length?Number(example.slice(5))+'月分は、'+shortDate(due)+'までに、'+
+        amounts.join('、')+' を'+name(who.value)+'へ渡します':'ほかの人が渡す分はありません。';
+    }
+    start.oninput=start.onchange=refresh;
+    return {node,read,update(values,error){shares=values;invalid=error;refresh();}};
+  }
   function masterEdit(key,item) {
     const type=masters[key], member=type==='members', fixed=type==='fixed', favorite=type==='favorites';
     const {body,foot}=sheet((fixed?'固定費':key)+(item.id?'を直す':'を追加'));
@@ -1747,7 +2522,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
         const values=form.read();
         if (!values) return;
         if (favorite) p.content=values;
-        else Object.assign(p,values,{day:dayField.value?digits(dayField.value):'',startMonth:start.value});
+        else Object.assign(p,values,terms?.read(),{day:dayField.value?digits(dayField.value):'',startMonth:start.value});
       }
       send(action,p,()=>boot(key,()=>flash('保存しました')),true);
     });
@@ -1760,17 +2535,24 @@ if (typeof module!=='undefined' && module.exports) module.exports = RecordList;
       body.append(checkbox('使う',props.enabled,v=>{props.enabled=v;}));
     }
     let form;
+    const terms=fixed && book.home.ordinary && book.home.dues?fixedTerms(item,start,save):null;
     if (fixed || favorite) {
       if (fixed) body.append(label('開始月',start),label('支払日（1〜31、任意）',dayField));
       else body.append(small('金額とカテゴリは空欄でも登録できます。'));
-      form=expenseFields(favorite?item.content || {}:item,save,fixed?'固定費':'よく使う');
+      form=expenseFields(favorite?item.content || {}:item,save,fixed?'固定費':'よく使う',terms);
       body.append(form.node);
+      if (terms) body.append(terms.node);
       if (favorite && item.id) body.append(button('よく使うから外す',()=>ask('よく使うから外す',item.name,'外す',
         ()=>send('removeFavorite',rev(item),()=>boot(key),true),true),'outline full'));
     }
     foot.append(save);
   }
   document.addEventListener('visibilitychange',()=>{
+    // スマホで別のアプリへ移ると送信が切れる。戻ったら同じ写真を続きから送る。
+    if (!document.hidden) {
+      returned = Date.now();
+      if (stopped==='通信') resumePhotos();
+    }
     if (!document.hidden && book && actor && !busy && !layers.length && page!=='入力' &&
         Date.now()-lastRead>=60000) boot(page);
   });
