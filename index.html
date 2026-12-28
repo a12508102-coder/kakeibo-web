@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xs9/FpnWQsjAbFqya/uAhFlHKwDCP0rsr//H4SChdAA='; style-src 'sha256-98kNs4WewlGR7pZLYVNEWNMAhk//ItTyCuzcMKmD2Ic='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5bzUpyT32PppfRLQUs3A07Gmc1FXy4lhCWiXv2JkCWw='; style-src 'sha256-ftgWuvwZMLEOmDP23Qon5IGvhtoeDKiwiFgKp713M6E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -214,16 +214,53 @@ button.row > .right {margin-left:auto}
 .itemRow .row {flex:1; flex-wrap:nowrap; padding:10px 5px; gap:5px}
 .itemRow .line {gap:2px 6px}
 .phrases {display:flex; flex-wrap:wrap; column-gap:8px}
+.sentence {column-gap:0; word-break:keep-all}
 .right > .phrases {justify-content:flex-end}
 .records .dot {font-size:16px}
 .itemRow .num {margin-left:auto; white-space:normal; overflow-wrap:anywhere; font-size:19px}
 .itemRow .warnText {display:inline-block; margin-left:4px}
+.orderNote .warnText {margin-left:0}
 .itemCircle {display:grid; place-items:center; flex:none; width:48px; height:48px; border-radius:50%;
   font-size:23px; line-height:1; font-weight:700; color:var(--sub)}
 .itemCircle[aria-pressed=false]::before {content:""; width:24px; height:24px; border-radius:50%; border:2px solid var(--sub)}
 .itemCircle[aria-pressed=true] {color:var(--main); background:var(--tint); box-shadow:inset 0 0 0 2px var(--main)}
 .itemCircle:active,.itemRow button.row:active {background:var(--tint); outline:2px solid var(--main); outline-offset:-3px}
 #actions > .line {margin-bottom:6px}
+
+/* 残高の明細：まとめ・立て替えた人の切り替え・案内を近づけ、一覧を早く見せる。 */
+main.itemPage {padding-top:10px; gap:8px}
+.partner {flex-wrap:nowrap}
+.partner > .pair {flex:1}
+.partner .pair > span,.partner small,.preview {word-break:keep-all}
+.preview:empty {display:none}
+.itemContents {display:grid; gap:8px; line-height:1.35}
+.itemContents > .card {padding:8px 14px}
+.itemContents > .stack {line-height:1.5}
+.itemContents > .stack > .card {padding-top:8px}
+.itemContents > .line {gap:0 6px}
+.itemContents .check {flex:none}
+.choices.sides {grid-template-columns:repeat(2,minmax(0,1fr))}
+.sides .choice {padding:8px 4px}
+.answer .pair {gap:2px 8px}
+.answer .links {flex-basis:100%}
+.answer .links > * {flex:0 1 auto; min-width:0}
+.answer .pair > .num {font-size:clamp(24px,7.4vw,30px); line-height:1.2; letter-spacing:-.02em}
+.itemContents > details {padding:0 14px}
+.itemContents > details[open] {padding-bottom:9px}
+.answer summary {display:block; list-style:none; margin:0; padding:8px 0; font-weight:400}
+.answer summary::-webkit-details-marker {display:none}
+.calcLabel {margin-left:auto; color:var(--main); font-weight:600}
+.calcLabel::before {content:""; display:inline-block; margin-right:7px; border:solid transparent; border-width:5px 0 5px 8px; border-left-color:currentColor}
+.answer[open] .calcLabel::before {transform:rotate(90deg)}
+.calc {display:grid; gap:6px; padding:8px 0; border-top:1px solid var(--line)}
+.calc .line {gap:0 8px}
+.calc .num {margin-left:auto; font-weight:500}
+.calc > :last-child {padding-top:6px; border-top:1px solid var(--line); font-weight:600}
+.calc > :last-child .num {font-weight:700}
+.payerLabel {display:flex; flex-wrap:wrap; justify-content:center; word-break:keep-all}
+.payerLabel span:last-child {flex:none}
+.order small,.order .sub {font-size:16px}
+.order .choice {text-align:left; justify-content:flex-start; padding:8px}
 </style>
 </head>
 <body>
@@ -455,8 +492,13 @@ var Core = (function () {
     var key = mark.held || mark.from;
     return typeof key === 'string' && key.trim() ? mark : null;
   }
+  function orderDate(t) {
+    var order = t.hold && t.hold.order;
+    return validDue(order) && order > t.date ? order : String(t.date || '');
+  }
   function holdMarks(t) {
     var hold = {};
+    if (t.hold && validDue(t.hold.order)) hold.order = t.hold.order;
     slots.forEach(function (id) {
       var mark = markOf(t, id);
       if (mark) hold[id] = mark;
@@ -471,6 +513,7 @@ var Core = (function () {
   // 行全体の新しい印を返す。プレビューでも元の取引は変更しない。
   function holdValue(tx, t, memberId, on) {
     var hold = holdMarks(t), last = tx[tx.length - 1].id, old = hold[memberId];
+    if (!slots.includes(memberId)) return Object.keys(hold).length ? hold : '';
     var index = old && old.held ? tx.findIndex(r => r.id === old.held) : -1;
     if (on) {
       if (index < 0 || index < tx.findIndex(r => r.id === t.id)) hold[memberId] = {held: last};
@@ -482,21 +525,19 @@ var Core = (function () {
     return Object.keys(hold).length ? hold : '';
   }
 
-  // 向きごとに渡しすぎと日付順の品目を保持。追加直前まで輪はない。
-  function queues(ids, payments, reduce, compare) {
+  // 向きごとに渡しすぎと日付順の品目を保持。相殺しても各人の差し引きは変わらない。
+  function queues(ids, payments, reduce, compare, registeredOrder) {
+    var net = Object.fromEntries(ids.map(id => [id, 0]));
     var edges = new Map(), credits = [], available = new Set();
-    ids.forEach(a => ids.forEach(b => edges.set(a + b, {from: a, items: [], money: []})));
+    ids.forEach(a => ids.forEach(b => edges.set(a + b, {from: a, to: b, items: [], money: [], advanced: 0, paid: 0, offset: 0})));
     function first(list) {
       while (list.length && !list[0].rest) list.shift();
       return list[0];
     }
     function head(edge) { return first(edge.money) || first(edge.items); }
-    function cycle(from, to) {
-      var back = edges.get(to + from), added = edges.get(from + to);
-      if (!head(added)) return;
-      if (head(back)) return [added, back];
-      // 表示順の深さ優先探索。閉路の起点は必ずしも今回の行の人ではない。
-      var path = [], seen = new Set();
+    function cycle(through) {
+      // 渡しすぎの向きを指定したら、その先から起点へ戻る道だけを表示順の深さ優先で探す。
+      var path = through ? [through] : [], seen = new Set();
       function visit(a) {
         if (seen.has(a)) return;
         seen.add(a);
@@ -504,24 +545,33 @@ var Core = (function () {
           var edge = edges.get(a + b);
           if (!head(edge)) continue;
           path.push(edge);
-          var start = path.findIndex(e => e.from === b);
-          if (start >= 0) return path.slice(start);
+          if (through) {
+            if (b === through.from) return path;
+          } else {
+            var start = path.findIndex(e => e.from === b);
+            if (start >= 0) return path.slice(start);
+          }
           var found = visit(b);
           if (found) return found;
           path.pop();
         }
       }
+      if (through) return visit(through.to);
       for (var id of ids) {
         var ring = visit(id);
         if (ring) return ring;
       }
     }
     function add(entry, payment, choices) {
-      var edge = edges.get(entry.from + entry.to);
+      var edge = edges.get(entry.from + entry.to), back = edges.get(entry.to + entry.from);
+      net[entry.from] -= entry.rest;
+      net[entry.to] += entry.rest;
       if (payment) {
+        edge.paid += entry.rest; // 送金は渡した人が to の逆向きの列に入る。
         credits.push(entry);
         edge.money.push(entry);
       } else {
+        edge.advanced += entry.amount;
         available.add(entry);
         var list = edge.items, lo = 0, hi = list.length;
         while (lo < hi) {
@@ -531,29 +581,51 @@ var Core = (function () {
         }
         list.splice(lo, 0, entry);
       }
+      // まず2人の間だけ。送金の余りが通る輪に限り、同じ向きの品目には手を付けずに回す。
+      if (head(back)) cancel([edge, back]);
+      if (ids.length < 3) return;
       var ring;
-      while ((ring = cycle(entry.from, entry.to))) {
+      if (payment && !registeredOrder) {
+        while (first(edge.money) && (ring = cycle(edge))) cancel(ring, edge);
+      }
+      // 全員が0になった時点で残りの輪をすべて解消。旧版は毎回解消する。
+      if (registeredOrder || ids.every(id => net[id] === 0)) {
+        while ((ring = cycle())) cancel(ring);
+      }
+      function cancel(ring, through) {
         // 先頭の品目・送金が変わる境界で区切り、最後に減らした送金を記録する。
-        while (ring.every(head)) {
+        while ((!through || first(through.money)) && ring.every(head)) {
           var n = Infinity;
           var parts = ring.map(function (e) {
-            var choice = choices && choices.find(c => c.left && c.item.rest && available.has(c.item) && c.edge === e);
+            var choice = e !== through && choices && choices.find(c => c.left && c.item.rest && available.has(c.item) && c.edge === e);
             var part = choice ? choice.item : head(e);
             n = Math.min(n, part.rest, choice ? choice.left : Infinity);
             return {part, choice};
           });
           var credit = parts.find(p => !p.part.memberId);
           var by = payment || (credit && payments.get(credit.part.txId));
+          if (ring.length > 2) ring.forEach(e => { e.offset += n; });
           parts.forEach(function (p) {
             if (p.choice) p.choice.left -= n;
             if (p.part.memberId) reduce(p.part, n, by);
             else p.part.rest -= n;
           });
         }
+        // 送金で残りがなくなった組だけ、それまでの内訳を締める。
+        if (payment) ring.forEach(function (e) {
+          var back = edges.get(e.to + e.from);
+          if (head(e) || head(back)) return;
+          e.advanced = e.paid = e.offset = back.advanced = back.paid = back.offset = 0;
+        });
       }
     }
+    function breakdown(from, to) {
+      var a = edges.get(from + to), b = edges.get(to + from);
+      return {advanced: {[to]: a.advanced, [from]: -b.advanced},
+        paid: {[from]: -b.paid, [to]: a.paid}, offset: b.offset - a.offset};
+    }
     function choice(item, left) { return {item, left, edge: edges.get(item.from + item.to)}; }
-    return {add, choice, credits};
+    return {add, choice, credits, breakdown};
   }
 
   // 全体の計算はそのまま。明細・月別・保存時も同じ索引と残額計算を使う。
@@ -733,9 +805,15 @@ var Core = (function () {
         ordinary[r.to] -= r.amount;
       }));
     }
-    function ledger() {
+    var cachedLedger;
+    function ledger(registeredOrder) {
+      if (registeredOrder) return buildLedger(true);
+      if (!cachedLedger) cachedLedger = buildLedger(false);
+      return cachedLedger;
+    }
+    function buildLedger(registeredOrder) {
       var result = [], cleared = new Map(), payments = new Map(), byKey = new Map(), order = new Map();
-      var deferred = new Map(), arrivals = new Map(), advances = new Set();
+      var arrivals = new Map(), advances = new Set(), pending = [], ordinaryItems = [];
       function reduce(item, n, payment) {
         item.rest -= n;
         if (!item.rest) item.state = 'done';
@@ -746,12 +824,30 @@ var Core = (function () {
         if (!details.has(item)) details.set(item, {txId: item.txId, memberId: item.memberId, amount: 0});
         details.get(item).amount += n;
       }
-      var q = queues(ids, payments, reduce, compare);
+      var q = queues(ids, payments, reduce, compare, registeredOrder);
       function compare(a, b) {
         var x = order.get(a), y = order.get(b);
         return x.date < y.date ? -1 : x.date > y.date ? 1 : x.index - y.index;
       }
-      function enter(item) { q.add(item); }
+      function enter(item) {
+        q.add(item);
+        ordinaryItems.push(item);
+      }
+      function flush() {
+        pending.sort(compare).forEach(enter);
+        pending = [];
+      }
+      // 向きごとに、最初の未完済より後ろの指定精算は数えない。
+      function progress() {
+        var dates = {}, stopped = new Set();
+        ordinaryItems.sort(compare).forEach(function (r) {
+          var key = r.from + r.to;
+          if (stopped.has(key)) return;
+          if (r.rest) stopped.add(key);
+          if (r.rest < r.amount) dates[key] = order.get(r).date;
+        });
+        return dates;
+      }
       function send(t) {
         var from = t.payerId, to = slots[t.shares.indexOf(t.amount)], amount = t.amount;
         var target = t.dueTarget, source = records.get(target);
@@ -764,6 +860,7 @@ var Core = (function () {
           amount -= used;
         }
         if (!amount) return;
+        flush();
         var choices = [];
         if (part && part.to === to) choices.push(q.choice(part, amount));
         clearList(t.clears).forEach(function (c) {
@@ -780,26 +877,66 @@ var Core = (function () {
         tx.forEach(function (t, i) {
           if (!spending(t)) return;
           eachItem(t, i, function (item, anchor) {
-            order.set(item, {date: t.date || '', index: result.length});
+            order.set(item, {date: orderDate(t), index: result.length});
             result.push(item);
             byKey.set(t.id + item.memberId, item);
             if (item.state !== 'open') return;
-            if (anchor >= 0) append(deferred, anchor, item);
-            else append(arrivals, i, item);
+            append(arrivals, anchor >= 0 ? anchor : i, item);
           });
         });
         tx.forEach(function (t, i) {
           if (t.status === '有効' && t.type === '送金') send(t);
-          if (arrivals.has(i)) arrivals.get(i).forEach(enter);
-          if (deferred.has(i)) deferred.get(i).forEach(enter);
+          var added = arrivals.get(i);
+          if (!added) return;
+          if (registeredOrder) {
+            // 旧サーバーの残りと合わせる。自分の行、その行で解除した分の順。
+            added.filter(r => r.txId === t.id).forEach(enter);
+            added.filter(r => r.txId !== t.id).forEach(enter);
+          } else pending.push(...added);
         });
+        flush();
       }
-      return {items: result, credits: q.credits.filter(c => c.rest),
+      var credits = q.credits.filter(c => c.rest), pairs;
+      // 差し引き後は各組に一方向だけ残る。先に渡した分も同じ向きに足す。
+      function remainingPairs() {
+        var amounts = new Map();
+        function add(r) {
+          var key = r.from + r.to;
+          if (!amounts.has(key)) amounts.set(key, {fromId: r.from, toId: r.to, amount: 0});
+          amounts.get(key).amount += r.rest;
+        }
+        result.forEach(r => { if (r.state === 'open') add(r); });
+        credits.forEach(add);
+        return Array.from(amounts.values()).sort((a, b) => b.amount - a.amount ||
+          ids.indexOf(a.fromId) - ids.indexOf(b.fromId) || ids.indexOf(a.toId) - ids.indexOf(b.toId));
+      }
+      return {items: result, credits, breakdown: q.breakdown, progress,
+        get pairs() { return pairs || (pairs = remainingPairs()); },
         cleared: id => cleared.has(id) ? Array.from(cleared.get(id).values()) : []};
     }
     return {settlements: total, dues: rows, balances, held: Array.from(groups.values()), ledger,
-      ordinary: {balances: ordinary, proposals: !total.ok ? [] : rows.length || groups.size ? propose(ordinary) : total.proposals},
+      ordinary: {balances: ordinary, get proposals() { return ledger().pairs; }},
       find, forMonth, receivedDate, detail};
+  }
+  // 編集対象は位置だけ残す。画面ではホームに付けた向き別の日付から同じ判定をする。
+  function started(book, to, froms, excludeId) {
+    var dates = !excludeId && book.startedBy;
+    if (!dates) {
+      var tx = excludeId ? book.tx.map(t => t.id === excludeId ? {id: t.id, status: '取消'} : t) : book.tx;
+      dates = dues(Object.assign({}, book, {tx})).ledger().progress();
+    }
+    if (!to) {
+      var result = {started: {}, startedBy: dates};
+      book.ids.forEach(function (id) {
+        var date = started(result, id, book.ids);
+        if (date) result.started[id] = date;
+      });
+      return result;
+    }
+    return froms.reduce(function (last, from) {
+      var date = dates[from + to];
+      return date > last ? date : last;
+    }, '');
   }
   // 保存時はその時点の表、画面では最新の表で名前を引き直す。
   function auditSummary(h, book) {
@@ -851,10 +988,15 @@ var Core = (function () {
       if (t.type === '固定費なし') return prefix + subject + ' 今月はなし';
     }
     if (t.type === '返金') return prefix + '返金 ' + subject + ' ' + amount + '（受取 ' + payer + '）';
-    return prefix + subject + ' ' + amount + '（支払 ' + payer + '）';
+    var text = prefix + subject + ' ' + amount + '（支払 ' + payer + '）';
+    var order = holdMarks(t).order;
+    if ((action === 'editTx' || action === 'addExpense') && order !== (old ? holdMarks(old).order : undefined))
+      text += order ? ' 精算の順番を ' + Number(order.slice(5, 7)) + '月' + Number(order.slice(8)) + '日のあと にしました。' :
+        ' 精算の順番を日付の順に戻しました。';
+    return text;
   }
   return {auditSummary, allocate, normalizeRule, split, refund, settlements, propose, monthly, taxYear, taxYears, shiftMonth, fixedStatus, unpaid,
-    dues, holdMarks, holdValue, clearList, validMonth, validDue, dueLimit, fixedDue, fixedTarget, parseFixedTarget, dueField, subMember,
+    dues, started, orderDate, holdMarks, holdValue, clearList, validMonth, validDue, dueLimit, fixedDue, fixedTarget, parseFixedTarget, dueField, subMember,
     taxClasses: Object.freeze(classes), slots: Object.freeze(slots)};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
@@ -910,8 +1052,8 @@ var ItemList = (function (core) {
   const key = r=>r.txId+':'+(r.memberId || '');
   const pair = (a,b)=>[a,b].sort().join(':');
   const sum = rows=>rows.reduce((n,r)=>n+r.rest,0);
-  function calculate({ids,tx,basis},{fixed,categories,today}) {
-    const s=core.dues({ids,tx,fixed,categories,today}), l=s.ledger();
+  function calculate({ids,tx,basis},{fixed,categories,today,items,home}) {
+    const s=core.dues({ids,tx,fixed,categories,today}), l=s.ledger(items===true && !home?.started);
     const index=new Map(tx.map((t,i)=>[t.id,i]));
     const byKey=new Map(l.items.map(r=>[key(r),r]));
     // 品目の額は返金を引いた後なので、「全体」も同じ受取人への返金を引いて見せる。
@@ -937,32 +1079,38 @@ var ItemList = (function (core) {
     const t={id,status:'有効',type:'送金',date:book.today,payerId:from,amount,shares,
       clears:selected.map(r=>[r.txId,r.memberId,r.rest])};
     const next=calculate({...data,tx:data.tx.concat(t)},book);
-    return next.cleared(id).map(r=>next.byKey.get(key(r)));
+    return {changes:next.cleared(id).map(r=>next.byKey.get(key(r))),proposals:next.pairs};
   }
   function groups(data) {
     const groups=new Map();
     for (const r of [...data.items,...data.credits]) {
       const id=pair(r.from,r.to);
-      if (!groups.has(id)) groups.set(id,{id,rows:[],amount:0,credit:0,held:0,count:0,heldCount:0});
+      if (!groups.has(id)) groups.set(id,{id,rows:[],amount:0,credit:0,held:0});
       const g=groups.get(id);
       g.rows.push(r);
       if (!r.memberId) g.credit+=r.rest;
-      if (!r.memberId || r.state==='open') g.balanceFrom=r.from;
-      if (r.state==='open') {g.amount+=r.rest;g.count++;}
-      if (r.state==='held') {g.held+=r.rest;g.heldCount++;}
+      if (!r.memberId || r.state==='open') g.amount+=r.rest;
+      if (r.state==='held') g.held+=r.rest;
     }
     for (const g of groups.values()) {
-      const direction=g.rows.find(r=>r.state==='open') || g.rows.find(r=>r.state==='held') ||
-        g.rows.find(r=>!r.memberId) || g.rows[0];
+      const direction=g.rows.find(r=>r.state==='open' || !r.memberId) ||
+        g.rows.find(r=>r.state==='held') || g.rows[0];
       g.fromId=direction.from;
       g.toId=direction.to;
+      g.totals=data.breakdown(g.fromId,g.toId);
       const position=r=>data.index.get(r.txId);
       g.rows.sort((a,b)=>{
         const x=position(a), y=position(b);
-        return String(data.tx[y].date || '').localeCompare(data.tx[x].date || '') || y-x;
+        return core.orderDate(data.tx[y]).localeCompare(core.orderDate(data.tx[x])) ||
+          y-x || core.slots.indexOf(b.memberId)-core.slots.indexOf(a.memberId);
       });
     }
-    return [...groups.values()].sort((a,b)=>b.amount+b.credit-a.amount-a.credit || b.held-a.held);
+    // 残りのある組は送金案の順。残りがない組はあとまわしの額が多い順。
+    return [...groups.values()].sort((a,b)=>{
+      if (a.amount!==b.amount) return b.amount-a.amount;
+      if (!a.amount) return b.held-a.held;
+      return data.ids.indexOf(a.fromId)-data.ids.indexOf(b.fromId) || data.ids.indexOf(a.toId)-data.ids.indexOf(b.toId);
+    });
   }
   function percent(r) {
     if (!r.rest) return 100;
@@ -1299,7 +1447,11 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
   function back() {
     if (busy || topLayer()?.locked) return;
     if (layers.length) closeSheet();
-    else if (page===itemPage) go('精算',false);
+    else if (page===itemPage && itemView.backToMember && itemView.area.isConnected) {
+      itemView.pair=null;
+      itemView.backToMember=false;
+      drawItems(itemView.memberScroll);
+    } else if (page===itemPage) go('精算',false);
     else if (page===listPage) go(listView.from,false);
     else if (page !== 'ホーム' && actor && book) go('ホーム');
   }
@@ -1525,6 +1677,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     if (next!==listPage) listView = null;
     if (next!==itemPage) itemView = null;
     page = next;
+    main.classList.toggle('itemPage',next===itemPage);
     for (const node of [main,head,nav,actions,notice]) node.replaceChildren();
     main.scrollTop=0;
   }
@@ -1653,7 +1806,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
   function home() {
     backupNotice();
     const {settlements,month,unpaid,recent} = book.home;
-    const rows = visibleDues(book.home), s = rows.length || book.items===true ? {...settlements,...book.home.ordinary} : settlements;
+    const rows = visibleDues(book.home), s = {...settlements,...book.home.ordinary};
     if (!s.ok) main.append(warning(s));
     const settle = card(line(title('貸し借り'),link('精算へ',()=>go('精算'))));
     if (s.ok && !s.proposals.length) settle.append(div('row',rows.length?'ふだんの分の貸し借りはありません':'貸し借りはありません'));
@@ -1987,14 +2140,18 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     });
   }
   function mixPreview(r,ordinary) {
-    const next={...ordinary.balances};
-    next[r.from]-=r.rest;
-    next[r.to]+=r.rest;
-    const plans=Core.propose(next);
-    const describe=rows=>rows.map(p=>route(p)).join('、') || '貸し借りはありません';
-    const before=ordinary.proposals, a=before[0], b=plans[0];
-    const same=before.length===1 && plans.length===1 && a.fromId===b.fromId && a.toId===b.toId;
-    return 'ふだんの分　'+describe(before)+' → '+(same?yen(b.amount):describe(plans));
+    if (!r.mixed) return null;
+    const byPair=plans=>new Map(plans.map(p=>[ItemList.pair(p.fromId,p.toId),p]));
+    const before=byPair(ordinary.proposals), after=byPair(r.mixed), changes=[];
+    for (const id of new Set([...before.keys(),...after.keys()])) {
+      const a=before.get(id), b=after.get(id);
+      if (a && b && a.fromId===b.fromId) {
+        if (a.amount!==b.amount) changes.push(route(a,true)+' → '+yen(b.amount));
+      } else {
+        changes.push((a?route(a,true):'貸し借りはありません')+' → '+(b?route(b,true):'貸し借りはありません'));
+      }
+    }
+    return changes.length?span('ふだんの分　'+changes.join('、'),'preview'):null;
   }
   function editDue(r,data) {
     if (!r.txId) {
@@ -2017,10 +2174,14 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       if (!Core.validDue(field.value)) return problem('期限の日付を確認してください。');
       change('setDue',{...p,due:field.value},'期限を保存しました');
     }));
-    if (r.due && data.ordinary) body.append(card(stack(span(mixPreview(r,data.ordinary)),
+    if (r.due && data.ordinary) body.append(card(stack(mixPreview(r,data.ordinary),
       span('お金の記録は変わりません。明細からいつでも期限を付け直せます'),
       button('期限を外して、ふだんの分に混ぜる',()=>change('setDue',
         {...p,due:'',rest:r.rest,expectedBalances:data.ordinary.balances},'ふだんの分に混ぜました')))));
+  }
+  function balanceState(id,n,plans) {
+    if (n) return n>0?'受け取る':'払う';
+    return plans.some(p=>p.amount && (p.fromId===id || p.toId===id))?'差し引き':'精算済み';
   }
   function settlements(s) {
     if (!s.ok) main.append(warning(s));
@@ -2030,21 +2191,18 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
         main.append(dueList(rows),title('ふだんの分'));
       }
       const enabled=book.items===true;
-      if (rows.length || enabled) s = {...s,...s.ordinary};
+      s = {...s,...s.ordinary};
       const proposal = card(title('送金案'),heldNote(s));
-      const expectedBalances = s.ordinary?.balances;
       if (!s.proposals.length) proposal.append(div('row','貸し借りはありません'));
       for (const p of s.proposals) {
-        const amount = Math.min(p.amount,99999999);
-        const plan = {...p,amount};
-        const record = primary('送金した',()=>confirmTransfer(plan,s.basis,expectedBalances));
-        proposal.append(div('plan',attr(attr(directions(plan,true),'role','group'),'aria-label',route(plan,true)),
-          p.amount>amount?small('一度に記録できる上限まで分けて送金してください。'):null,record,
+        const record = primary('送金した',()=>confirmTransfer(p,s.basis,s.ordinary));
+        proposal.append(div('plan',attr(attr(directions(p,true),'role','group'),'aria-label',route(p,true)),
+          p.amount>99999999?small('一度に記録できる上限まで分けて送金してください。'):null,record,
           enabled?button('品目を選んで精算',()=>openItems(null,ItemList.pair(p.fromId,p.toId)),'outline full'):null));
       }
-      main.append(proposal,button('ほかの受け渡しを記録',()=>otherTransfer({...s,expectedBalances}),'outline full'));
+      main.append(proposal,button('ほかの受け渡しを記録',()=>otherTransfer(s),'outline full'));
       main.append(card(title(rows.length?'ふだんの分の残高':'残高'),...book.members.map(m=>{
-        const n=s.balances[m.id], state=n>0?'受け取る':n<0?'払う':'精算済み';
+        const n=s.balances[m.id], state=balanceState(m.id,n,s.proposals);
         const parts=[person(m.id),div('right',small(state),num(Math.abs(n)))];
         if (!enabled) return div('row',...parts);
         return attr(button([...parts,icon('次')],()=>openItems(m.id),'row'),'aria-label',
@@ -2054,13 +2212,15 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     main.append(card(title('送金の履歴'),...(s.transfers.length?transactions(s.transfers):[small('送金するとここに残ります。')])));
   }
   // 残高の明細。取引の登録順と、画面に並べる日付順を分ける。幅が足りない行は、語の途中でなく区切りで折り返す。
-  const phrases=parts=>el('small','phrases',...parts.flatMap((text,i)=>[i?' ':null,span(text)]));
+  const phrases=(parts,cls='phrases')=>el('small',cls,...parts.flatMap((text,i)=>[i?' ':null,span(text)]));
+  const sentence=(...parts)=>phrases(parts,'phrases sentence');
+  const orderLabel=t=>Core.orderDate(t)>t.date?'順番は'+shortDate(t.hold.order)+'のあと':'';
   const itemName=t=>(t.type==='返金'?'返金・':'')+(lookup('fixed',t.fixedId)?.name || txCategory(t));
   const itemTx=(data,r)=>data.tx[data.index.get(r.txId)];
   const itemLabel=t=>itemName(t)+' '+shortDate(t.date);
   const itemState=r=>r.state==='held'?'あとまわし':!r.rest?'済み':r.rest<r.amount?'残り '+yen(r.rest):'まだ';
   function openItems(member,pair) {
-    itemView={member,pair,limit:100,done:true};
+    itemView={member,pair,sides:new Map(),limit:100,done:true};
     go(itemPage);
   }
   function recoverItems(message) {
@@ -2080,49 +2240,109 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       }
       ledgerCache={raw,until:Date.now()+60000};
       v.data=ItemList.calculate(raw,book);
-      const groups=ItemList.groups(v.data);
-      if (!v.pair) v.pair=groups.find(g=>g.id.split(':').includes(v.member))?.id;
-      if (groups.length>1) main.append(choices(groups.sort((a,b)=>a.id.localeCompare(b.id)).map(g=>[g.id,g.id.split(':').map(id=>name(id)).join('・')]),
-        v.pair,id=>{v.pair=id;v.limit=100;draw();main.scrollTop=0;},'links'));
-      const area=div('stack records');
-      main.append(area);
-      function draw(old) {
-        area.replaceChildren();
-        actions.replaceChildren();
-        const group=groups.find(g=>g.id===v.pair);
-        if (group) renderItems(area,group,old);
-        else {
-          const plan=v.data.ordinary.proposals.find(p=>ItemList.pair(p.fromId,p.toId)===v.pair);
-          area.append(card(plan?title(name(plan.fromId)+'・'+name(plan.toId)):null,'まだ品目はありません',plan?small(planNote):null));
-        }
-        resize();
-      }
-      draw(before);
-      main.scrollTop=scroll;
+      v.groups=ItemList.groups(v.data).filter(g=>!v.member || g.fromId===v.member || g.toId===v.member);
+      if (!v.pair && v.groups.length===1) v.pair=v.groups[0].id;
+      v.area=div('records itemContents');
+      main.append(v.area);
+      drawItems(scroll,before);
       if (v.message) {flash(v.message);v.message='';}
       const after=v.afterLoad;
       v.afterLoad=null;
       if (after) after();
     });
   }
-  const planNote='送金案は、みんなの分をまとめて回数を減らした金額です';
+  const pairNames=id=>id.split(':').map(id=>name(id)).join('・');
+  // 相手を選ぶときも戻るときも、今開いている明細の計算結果を使う。
+  function drawItems(scroll,old) {
+    const {area,groups,pair}=itemView;
+    area.replaceChildren();
+    actions.replaceChildren();
+    const group=groups.find(g=>g.id===pair);
+    if (group) renderItems(area,group,old);
+    else if (!pair && groups.length) renderPartners(area,groups);
+    else area.append(card('まだ品目はありません'));
+    resize();
+    main.scrollTop=scroll;
+  }
+  // 答えに入れない分。残りのない組の行と、計算の下に添える。
+  const leftOut=g=>[['あとまわし','held'],['期限つき','due']].flatMap(([text,state])=>{
+    const rows=g.rows.filter(r=>r.state===state);
+    return rows.length?[text+' '+rows.length+'件 '+yen(ItemList.sum(rows))]:[];
+  });
+  function renderPartners(area,groups) {
+    const v=itemView, id=v.member, n=v.data.ordinary.balances[id];
+    const state=balanceState(id,n,groups);
+    area.append(el('section','card answer',div('pair',div('links',person(id),span(state)),num(Math.abs(n)))));
+    const rows=card();
+    for (const g of groups) {
+      // 本人は上のカードに出ているので、行は相手だけ。読み上げは2人とも入れる。
+      const pays=g.fromId===id, other=person(pays?g.toId:g.fromId), left=leftOut(g);
+      const label=g.amount?route(g,true):[pairNames(g.id)+'　貸し借りはありません',...left].join('、');
+      const content=g.amount?div('pair',div('links',other,span(pays?'へ':'から')),num(g.amount)):
+        div('pair',other,span('貸し借りはありません'),left.length?phrases(left):null);
+      const open=()=>{
+        v.memberScroll=main.scrollTop;
+        v.backToMember=true;
+        v.pair=g.id;
+        v.calc=false;
+        v.limit=100;
+        drawItems(0);
+      };
+      rows.append(attr(button([content,icon('次')],open,'row partner'),'aria-label',label+'、明細を開く'));
+    }
+    area.append(rows);
+  }
   function renderItems(area,g,old) {
     const v=itemView, data=v.data, selected=new Set(), buttons=new Map();
-    const plan=data.ordinary.proposals.find(p=>ItemList.pair(p.fromId,p.toId)===g.id);
-    const different=data.ids.length>2 && ((plan?.amount || 0)!==g.amount+g.credit ||
-      (plan && plan.fromId!==g.balanceFrom));
-    const summary=card(stack(g.amount?directions(g,true):title(name(g.fromId)+'・'+name(g.toId)),
-      !g.amount && !g.credit?span('貸し借りはありません'):null,
-      line(small('まだ '+g.count+'件'),g.held?small('あとまわし '+g.heldCount+'件 '+yen(g.held)):null),
-      g.credit?span('先に渡した分 '+yen(g.credit)+'（次の品目に充てます）'):null,
-      different?small(planNote):null,
-      small('お金を渡すと、古いもの（下）から順に ✓ になります。○ を押すと、選んだ品目だけ精算できます。')));
-    const results=div('stack');
-    area.append(summary,checkbox('精算済みも表示',v.done,on=>{v.done=on;refresh();}),results);
+    const {advanced,paid,offset}=g.totals, both=g.rows.some(r=>r.to===g.fromId);
+    const signed=n=>(n<0?'−':n>0?'＋':'')+yen(Math.abs(n));
+    // ふだんは答えだけ。まとめを押すと、渡したお金まで入れた計算が開く。
+    const terms=[[name(g.toId)+'が立て替えた分',advanced[g.toId]],[name(g.fromId)+'が立て替えた分',advanced[g.fromId]],
+      [name(g.fromId)+'が渡したお金',paid[g.fromId]],[name(g.toId)+'が渡したお金',paid[g.toId]],
+      ['ほかの人との差し引き',offset]].filter(([,n])=>n);
+    const answer=g.amount?directions(g,true):line(title(pairNames(g.id)),span('貸し借りはありません'));
+    const note=g.credit?small('先に渡した分は、次の品目に充てます。'):null;
+    if (terms.length>1) {
+      const without=leftOut(g);
+      answer.append(span('計算を見る','calcLabel'));
+      const calc=el('details','answer',el('summary','',answer,note),
+        div('calc',...terms.map(([text,n],i)=>line(span(text),span(i || n<0?signed(n):yen(n),'num'))),
+          line(span('残高'),num(g.amount))),
+        sentence('日付の古い分から順に、','済みになります。'),
+        without.length?phrases([...without,'は入れていません。']):null);
+      calc.open=!!v.calc;
+      calc.ontoggle=()=>{if (calc.isConnected) v.calc=calc.open;};
+      area.append(calc);
+    } else area.append(el('section','card answer',answer,note));
+    let side=both && v.sides.get(g.id) || g.toId;
+    if (both) {
+      const options=[g.toId,g.fromId].map(id=>[id,div('payerLabel',span(name(id)),span('が立て替えた分'))]);
+      area.append(choices(options,side,id=>{
+        if (side===id) return;
+        side=id;
+        selected.clear();
+        v.limit=100;
+        refresh();
+      },'choices sides'));
+    }
+    const counts=div('grow'), hint=div(''), results=div('stack');
+    const dueOf=(t,r)=>t.type==='支出' && t[Core.dueField(r.memberId)];
+    const canPick=r=>r.memberId && !Core.validDue(dueOf(itemTx(data,r),r));
+    area.append(line(counts,checkbox('済みも表示',v.done,on=>{v.done=on;refresh();})),hint,results);
     function refresh() {
+      v.sides.set(g.id,side);
       buttons.clear();
       results.replaceChildren();
-      const rows=v.done?g.rows:g.rows.filter(r=>r.rest);
+      const parts=g.rows.filter(r=>r.to===side), held=parts.filter(r=>r.state==='held');
+      const open=parts.filter(r=>r.state==='open').length, rows=v.done?parts:parts.filter(r=>r.rest);
+      counts.replaceChildren(phrases([both?'':name(side)+'が立て替えた分',
+        open?'まだ '+open+'件':parts.some(r=>r.rest)?'':'すべて済み',
+        held.length?'あとまわし '+held.length+'件 '+yen(ItemList.sum(held)):''].filter(Boolean)));
+      const help=rows.some(r=>r.rest && canPick(r))?
+        ['○ を押すと、',side===g.toId || g.amount===g.credit?'選んだ分だけ精算できます。':'あとまわしをやめられます。']:
+        rows.some(canPick)?['✓ を押すと、','まだの分に戻せます。']:[];
+      hint.replaceChildren(sentence(...help));
+      hint.hidden=!help.length;
       // 済みの行を戻すと、選択中の古い品目が表示上限の外に出ることがある。
       if (selected.size) {
         const visible=new Set(rows.slice(0,v.limit)), count=selected.size;
@@ -2135,7 +2355,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       function append() {
         if (more.isConnected) more.remove();
         while (count<rows.length && count<v.limit) {
-          const r=rows[count++], t=itemTx(data,r), m=String(t.date || '').slice(0,7);
+          const r=rows[count++], t=itemTx(data,r), m=Core.orderDate(t).slice(0,7);
           if (m!==month) {
             month=m;
             section=card(title(monthText(m)));
@@ -2151,29 +2371,31 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     }
     function itemRow(t,r,previous) {
       const credit=!r.memberId, done=!r.rest, partial=r.rest>0 && r.rest<r.amount;
-      const due=t.type==='支出' && t[Core.dueField(r.memberId)];
+      const due=dueOf(t,r);
       const what=credit?'先に渡した分':itemName(t);
       const state=credit?'':itemState(r);
-      const sign=g.amount && r.from!==g.fromId?'−':'';
-      const amount=(partial?'残り ':'')+sign+yen(r.rest || r.amount);
+      const amount=(partial?'残り ':'')+yen(r.rest || r.amount);
+      const order=orderLabel(t);
       const paid=partial?[yen(r.amount)+'のうち',yen(r.amount-r.rest)+' 済み']:[];
-      const sub=[shortDate(t.date),name(t.payerId)+(t.type==='返金'?'が受け取り':credit?'が送金':'が支払い'),t.memo].filter(Boolean);
+      const who=name(t.payerId)+(t.type==='返金'?'が受け取り':credit?'が送金':'が支払い');
+      // 立て替えた人ごとの一覧なので、支払った人は画面では省く（読み上げには残す）。
+      const sub=[shortDate(t.date),t.type==='支出'?'':who,t.memo].filter(Boolean);
       const tag=Core.validDue(due)?shortDate(due)+'まで':r.state==='held'?'あとまわし':'';
       const when=done?(r.by?.date?shortDate(r.by.date)+'に精算':'差し引きで済み'):'';
       const refunded=data.refunds.get(t.id) || 0, whole=Math.abs(t.amount+refunded);
       const full=credit?[]:[whole!==r.amount?'全体 '+yen(whole):'',refunded?'返金後':''].filter(Boolean);
-      const desc=[what,sub.join('　'),tag,when,paid.join(' '),partial || !state || tag===state?amount:state+' '+amount,full.join(' ')]
+      const desc=[what,shortDate(t.date),who,t.memo,tag,order,when,paid.join(' '),partial || !state || tag===state?amount:state+' '+amount,full.join(' ')]
         .filter(Boolean).join('、');
       const record=button([div('grow',
         line(div('',span(what),tag?span(tag,'warnText'):null),span(amount,'num')),
         partial || full.length?div('right',partial?phrases(paid):null,full.length?phrases(full):null):null,
-        phrases(sub),when?small(when):null),icon('次')],()=>detail(t.id),'row');
+        phrases(sub),order?div('orderNote',span(order,'warnText')):null,when?small(when):null),icon('次')],()=>detail(t.id),'row');
       attr(record,'aria-label',desc+'、記録の明細を開く');
       const fill=div('itemFill'), width=ItemList.percent(r);
       fill.style.width=width+'%';
       const row=div('itemRow'+(done?' done':''),fill);
       let circle;
-      if (!credit && !Core.validDue(due)) {
+      if (canPick(r)) {
         circle=button(done?'✓':'',()=>{
           if (done) return undoItem(data,r);
           if (selected.has(r)) selected.delete(r);
@@ -2199,14 +2421,13 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     function updateSelection() {
       const rows=[...selected], first=rows[0];
       for (const [r,control] of buttons) {
-        const {circle,desc,row}=control, chosen=selected.has(r), disabled=!!first && first.from!==r.from;
-        if (control.chosen===chosen && circle.disabled===disabled) continue;
+        const {circle,desc,row}=control, chosen=selected.has(r);
+        if (control.chosen===chosen) continue;
         control.chosen=chosen;
-        circle.disabled=disabled;
         circle.textContent=chosen?'✓':'';
         row.classList.toggle('chosen',chosen);
         attr(circle,'aria-pressed',chosen);
-        attr(circle,'aria-label',desc+'、'+(chosen?'選択を外す':circle.disabled?'向きが違うため選べません':'選ぶ'));
+        attr(circle,'aria-label',desc+'、'+(chosen?'選択を外す':'選ぶ'));
       }
       actions.replaceChildren();
       if (first) {
@@ -2214,7 +2435,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
         const controls=div('links');
         if (!held.length || all) controls.append(button(all?'あとまわしをやめる':'あとまわし',
           ()=>saveHold(data,rows,!all)));
-        if (!all || !g.amount || first.from===g.fromId) controls.append(button('精算する',()=>payItems(data,rows,held),'primary'));
+        if (!all || g.amount===g.credit || first.from===g.fromId) controls.append(button('精算する',()=>payItems(data,rows,held),'primary'));
         actions.append(attr(line(span(rows.length+'件'),num(ItemList.sum(rows))),'role','status'),controls);
       }
       resize();
@@ -2265,8 +2486,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       if (!validMoney(n) || !diff) return;
       if (diff<0) {hint.textContent='多い '+yen(-diff)+' は、古いものから順に充てます';return;}
       const last=open[open.length-1];
-      const changed=ItemList.payment(next,book,from,to,n,open);
-      const remaining=changed.find(r=>ItemList.key(r)===ItemList.key(last))?.rest ?? last.rest;
+      const {changes}=ItemList.payment(next,book,from,to,n,open);
+      const remaining=changes.find(r=>ItemList.key(r)===ItemList.key(last))?.rest ?? last.rest;
       hint.textContent='選んだ分より '+yen(diff)+' 少ない金額です。'+
         (remaining===diff?'最後の品目が 残り '+yen(remaining)+' になります':'選んだ順に充てます。');
     };
@@ -2290,24 +2511,34 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       });
   }
   // 通常の送金は、窓を開いたまま裏で読む。読めなくても金額指定で記録できる。
-  function paymentHint(sent,people,basis,balances) {
+  function paymentHint(sent,people,basis,ordinary,result) {
     if (book.items!==true) return ()=>{};
     const hint=attr(span('','itemNote'),'role','status');
     sent.node.append(hint);
     let data;
     function update() {
       hint.textContent='';
+      if (result) result.textContent='';
       if (!data) return;
       const [from,to]=people(), amount=sent.read();
       if (!validMoney(amount) || !from || !to || from===to || !data.ids.includes(from) || !data.ids.includes(to)) return;
-      const changes=ItemList.payment(data,book,from,to,amount);
+      const {changes,proposals}=ItemList.payment(data,book,from,to,amount);
+      if (result) result.textContent=proposals.length
+        ? '記録すると、貸し借りは '+proposals.map(p=>route(p)).join('、')+' になります'
+        : '貸し借りはなくなります';
       const done=changes.filter(r=>!r.rest).length, part=changes.find(r=>r.rest);
       hint.textContent=(done?'古い順に '+done+'件 が済みになります。':'')+
         (part?(done?'次の ':'')+itemLabel(itemTx(data,part))+' は 残り '+yen(part.rest)+' です。':'');
     }
     function matches(raw) {
-      return raw?.ok && raw.basis.count===basis.count && raw.basis.lastId===basis.lastId &&
-        raw.ids.every(id=>raw.ordinary.balances[id]===balances?.[id]);
+      // 人別の残高が同じまま、別の端末で相手だけ変わることがある。
+      if (!raw?.ok || !ordinary || raw.basis.count!==basis.count || raw.basis.lastId!==basis.lastId) return false;
+      const plans=raw.ordinary.proposals;
+      return raw.ids.every(id=>raw.ordinary.balances[id]===ordinary.balances[id]) &&
+        plans.length===ordinary.proposals.length && plans.every((p,i)=>{
+          const other=ordinary.proposals[i];
+          return p.fromId===other.fromId && p.toId===other.toId && p.amount===other.amount;
+        });
     }
     function show(raw) {
       data=ItemList.calculate(raw,book);
@@ -2326,7 +2557,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     return update;
   }
 
-  function otherTransfer({balances,basis,expectedBalances}) {
+  function otherTransfer({balances,basis,ordinary}) {
+    const expectedBalances=ordinary?.balances;
     const members=book.members, ids=Object.keys(balances);
     function reloadMembers() {
       problem('メンバーが変わりました。最新の内容を確認してください。',()=>boot(page),'読み直す');
@@ -2339,8 +2571,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     }});
     const to=memberPicker('受け取った人',{changed:update});
     const sent=money(), date=day(), memo=note('','メモ（任意）');
-    const result=attr(div(''),'aria-live','polite');
-    const items=paymentHint(sent,()=>[from.read(),to.read()],basis,expectedBalances);
+    const result=attr(div('preview'),'aria-live','polite');
+    const items=paymentHint(sent,()=>[from.read(),to.read()],basis,ordinary,result);
     let preview;
     const save=primary('記録する',()=>{
       // 入力中に裏の確認が届き、選択欄の表示名が古くなった場合。
@@ -2358,28 +2590,15 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       to.exclude(fromId);
       save.disabled=!fromId || !toId || fromId===toId;
       items();
-      preview=null;
-      result.textContent='';
-      if (save.disabled || !validMoney(amount)) return;
-
-      // 送金1件の残高変化だけを共通計算で求め、精算画面の残高に重ねる。
-      const shares=Core.slots.map(id=>id===toId?amount:0);
-      const delta=Core.settlements([{type:'送金',status:'有効',payerId:fromId,amount,shares}],ids);
-      if (!delta.ok) return reloadMembers();
-      const next={...balances};
-      for (const id of ids) next[id]+=delta.balances[id];
-      const plans=Core.propose(next);
-      result.textContent=plans.length
-        ? '記録すると、貸し借りは '+plans.map(p=>route(p)).join('、')+' になります'
-        : '貸し借りはなくなります';
-      preview={fromId,toId,amount};
+      preview=save.disabled || !validMoney(amount)?null:{fromId,toId,amount};
     }
     sent.field.oninput=update;
     update();
     body.append(from.node,to.node,sent.node,date.node,memo.node,result,save);
   }
-  function confirmTransfer(plan,basis,expectedBalances) {
-    const sent = money(plan.amount,'実際に送った金額'), date = day(book.today,null,'送金日');
+  function confirmTransfer(plan,basis,ordinary) {
+    const expectedBalances=ordinary?.balances;
+    const sent = money(Math.min(plan.amount,99999999),'実際に送った金額'), date = day(book.today,null,'送金日');
     const hint = attr(small(''),'aria-live','polite');
     sent.node.append(hint);
     ask('送金の確認',stack(title('送金案　'+route(plan,true)),sent.node,date.node),'送金を記録する',()=>{
@@ -2387,14 +2606,15 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       if (!validMoney(amount)) return problem(moneyError);
       change('addTransfer',{...plan,amount,date:date.read(),basis,expectedBalances},yen(amount)+'の送金を記録しました');
     });
-    const items=paymentHint(sent,()=>[plan.fromId,plan.toId],basis,expectedBalances);
-    sent.field.oninput = ()=>{
-      items();
+    const items=paymentHint(sent,()=>[plan.fromId,plan.toId],basis,ordinary);
+    function showDifference() {
       const amount = sent.read();
       const left = plan.amount-amount;
       if (!validMoney(amount) || left===0) hint.textContent='';
       else hint.textContent = left>0 ? '残り '+yen(left)+'は、次の送金案に出ます' : '送金案より '+yen(-left)+'多い金額です';
-    };
+    }
+    sent.field.oninput=()=>{items();showDifference();};
+    showDifference();
   }
   function change(action,payload,message,onStale) {
     send(action,payload,()=>{
@@ -2746,6 +2966,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       function row(key,value) {if (value) info.append(div('row',small(key),div('right',value)));}
       if (t.type==='送金') row('送金',route(transfer(t),true));
       row('日付',dateText(t.date));
+      if (orderLabel(t)) row('精算の順番',shortDate(t.hold.order)+'のあと');
       if (t.month!==String(t.date).slice(0,7)) row('反映月',monthText(t.month));
       if (t.fixedId) {row('固定費',lookup('fixed',t.fixedId)?.name);row('対象月',monthText(t.targetMonth));}
       if (t.categoryId || t.categoryName) row('カテゴリ',txCategory(t));
@@ -2791,7 +3012,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
         const allowed = remaining===t.amount;
         if (!allowed) body.append(div('warn','直すときや取り消すときは、先に返金を取り消してください。'));
         if (t.type==='支出') {
-          if (allowed) buttons.append(button('直す',()=>edit(t)));
+          if (allowed) buttons.append(button('直す',()=>edit(t,data)));
           if (remaining>0) buttons.append(button('返金を記録',()=>refund(t,remaining),'soft'));
         }
         if (allowed) buttons.append(button('取消',()=>cancel(t,data.cancelAmounts,data.cleared),'danger'));
@@ -2828,8 +3049,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     }
     return group;
   }
-  function payer(initial,text='支払った人',favorite=false) {
-    return memberPicker(text,{initial:initial || (favorite?'':actor),favorite});
+  function payer(initial,text='支払った人',favorite=false,changed) {
+    return memberPicker(text,{initial:initial || (favorite?'':actor),favorite,changed});
   }
   function memberPicker(text,{initial,favorite,changed}) {
     let id=initial;
@@ -2846,7 +3067,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     }
     return {node:div('',span(text,'label'),group),read:()=>id || undefined,select,exclude};
   }
-  function day(value,reflection,text='日付') {
+  function day(value,reflection,text='日付',changed) {
     const field = input(value || book.today,'date'), hint = small('');
     const yesterday = new Date(Date.parse(book.today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
     function update() {
@@ -2856,6 +3077,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       }
       if (field.value>book.today) notes.push('先の日付です');
       hint.textContent=notes.join(' ・ ');
+      changed?.();
     }
     field.oninput=field.onchange=update;
     update();
@@ -2879,7 +3101,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
         button(m.name,()=>{owner.value=m.name;},'choice'))),div('',span('分類','label'),field)));
     return {node,read:()=>({owner:owner.value,taxClass:type})};
   }
-  function splitFields(amount,initial,save,original,terms) {
+  function splitFields(amount,initial,save,original,terms,changed) {
     const members = book.members;
     const ids = members.map(m=>m.id);
     let method = initial?.method || 'equal';
@@ -2923,6 +3145,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       status.className = message?'warn':'sub';
       save.disabled=!!message;
       if (terms) terms.update(shares,!!message);
+      changed?.(shares);
       const rest = !equal && !invalid ? left() : 0;
       for (const id of ids) {
         const {output,field}=outputs[id];
@@ -2964,16 +3187,52 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     render();
     return {node,read};
   }
+  function orderFields(data,progress,who,date) {
+    const saved=Core.holdMarks(data).order;
+    const summary=span('','sub'), message=div(''), note=small('');
+    let after=!!saved, until, shares;
+    const options=choices([
+      [false,div('','日付の順に入れる',small('ふつうはこちら'))],
+      [true,div('','進んでいる分のあとに入れる',small('精算の途中に割り込ませたくないとき'))]
+    ],after,select,'choices tax');
+    const node=el('details','order',el('summary','','精算の順番',summary),stack(message,options,note));
+    function select(on) {
+      after=on;
+      summary.textContent=on?shortDate(until)+'の分のあと':'ふつうはこのまま';
+      options.children[0].setAttribute('aria-pressed',String(!on));
+      options.children[1].setAttribute('aria-pressed',String(on));
+    }
+    function update() {
+      const day=date.read(), to=who.read();
+      const froms=Core.slots.filter((id,i)=>id!==to && (!shares || shares[i]>0));
+      until=saved || (progress.startedBy?Core.started(progress,to,froms):progress.started[to]);
+      node.hidden=!Core.validDue(day) || !Core.validDue(until) || day>=until;
+      if (node.hidden) node.open=false;
+      select(!node.hidden && after);
+      if (node.hidden) return;
+      message.textContent=shortDate(until)+'の分まで、精算が進んでいます。';
+      note.textContent='どちらでも、日付は '+shortDate(day)+' のままです。';
+    }
+    function read() {
+      if (after) return {after:true,expectedOrder:until};
+      return saved?{after:false}:{};
+    }
+    return {node,read,update,split(value){shares=value;update();}};
+  }
   // 支出・編集・定型入力・固定費の設定で同じ入力部品を使う。
-  function expenseFields(data,save,kind='支出',terms,photos) {
+  function expenseFields(data,save,kind='支出',terms,photos,progress=book.home) {
     const fixed=kind==='固定費', favorite=kind==='よく使う';
-    const amount=money(data.amount), who=payer(data.payerId,'支払った人',favorite), date=day(data.date,data.targetMonth);
-    const memo=note(data.memo), tax=taxFields(data), split=splitFields(amount,data.split,save,data,terms);
+    let order;
+    const changed=()=>order?.update();
+    const amount=money(data.amount), who=payer(data.payerId,'支払った人',favorite,changed);
+    const date=day(data.date,data.targetMonth,'日付',changed);
+    if (kind==='支出' && book.items===true && progress.started) order=orderFields(data,progress,who,date);
+    const memo=note(data.memo), tax=taxFields(data), split=splitFields(amount,data.split,save,data,terms,order?.split);
     let cat=data.categoryId;
     const list=book.categories.filter(c=>c.enabled || c.id===cat).map(c=>[c.id,c.name]);
     const categories=div('',span('カテゴリ','label'),choices(list,cat,v=>{cat=v;}));
     if (!list.length) categories.append(small('設定からカテゴリを追加してください。'));
-    const node=stack(amount.node,categories,fixed?null:who.node,fixed || favorite?null:date.node,
+    const node=stack(amount.node,categories,fixed?null:who.node,fixed || favorite?null:date.node,order?.node,
       fixed?null:memo.node,photos,split.node,tax.node);
     function read(optional=favorite) {
       const n=amount.read();
@@ -2986,7 +3245,10 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       const p={categoryId:cat,split:split.read(),...tax.read()};
       if (n) p.amount=n;
       if (!fixed) {p.payerId=who.read();p.memo=memo.read();}
-      if (!fixed && !optional) p.date=date.read();
+      if (!fixed && !optional) {
+        p.date=date.read();
+        if (order) Object.assign(p,order.read());
+      }
       return p;
     }
     return {node,read};
@@ -3045,13 +3307,13 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     },'outline full'),small('返金は、元の支出を開いて記録します。'));
     actions.replaceChildren(save);
   }
-  function edit(t) {
+  function edit(t,progress) {
     const {body,foot}=sheet('支出を直す');
     const save=primary('保存する',()=>{
       const p=form.read();
       if (p) change('editTx',{...rev(t),...p},'直しました');
     });
-    const form=expenseFields(t,save);
+    const form=expenseFields(t,save,'支出',null,null,progress);
     body.append(form.node);
     foot.append(save);
   }
