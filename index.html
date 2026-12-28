@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5bzUpyT32PppfRLQUs3A07Gmc1FXy4lhCWiXv2JkCWw='; style-src 'sha256-ftgWuvwZMLEOmDP23Qon5IGvhtoeDKiwiFgKp713M6E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-s5f4o4vv5eYgjWINc1BMrx03kp29BSlaIFFD6eNqF70='; style-src 'sha256-ftgWuvwZMLEOmDP23Qon5IGvhtoeDKiwiFgKp713M6E='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -2220,7 +2220,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
   const itemLabel=t=>itemName(t)+' '+shortDate(t.date);
   const itemState=r=>r.state==='held'?'あとまわし':!r.rest?'済み':r.rest<r.amount?'残り '+yen(r.rest):'まだ';
   function openItems(member,pair) {
-    itemView={member,pair,sides:new Map(),limit:100,done:true};
+    itemView={member,pair,sides:new Map(),limit:100,done:false};
     go(itemPage);
   }
   function recoverItems(message) {
@@ -2242,6 +2242,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       v.data=ItemList.calculate(raw,book);
       v.groups=ItemList.groups(v.data).filter(g=>!v.member || g.fromId===v.member || g.toId===v.member);
       if (!v.pair && v.groups.length===1) v.pair=v.groups[0].id;
+      v.calc=v.area?.firstChild?.open ?? v.calc;
       v.area=div('records itemContents');
       main.append(v.area);
       drawItems(scroll,before);
@@ -2294,26 +2295,42 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
   }
   function renderItems(area,g,old) {
     const v=itemView, data=v.data, selected=new Set(), buttons=new Map();
-    const {advanced,paid,offset}=g.totals, both=g.rows.some(r=>r.to===g.fromId);
+    const both=g.rows.some(r=>r.to===g.fromId);
     const signed=n=>(n<0?'−':n>0?'＋':'')+yen(Math.abs(n));
-    // ふだんは答えだけ。まとめを押すと、渡したお金まで入れた計算が開く。
-    const terms=[[name(g.toId)+'が立て替えた分',advanced[g.toId]],[name(g.fromId)+'が立て替えた分',advanced[g.fromId]],
-      [name(g.fromId)+'が渡したお金',paid[g.fromId]],[name(g.toId)+'が渡したお金',paid[g.toId]],
-      ['ほかの人との差し引き',offset]].filter(([,n])=>n);
-    const answer=g.amount?directions(g,true):line(title(pairNames(g.id)),span('貸し借りはありません'));
-    const note=g.credit?small('先に渡した分は、次の品目に充てます。'):null;
-    if (terms.length>1) {
-      const without=leftOut(g);
-      answer.append(span('計算を見る','calcLabel'));
-      const calc=el('details','answer',el('summary','',answer,note),
-        div('calc',...terms.map(([text,n],i)=>line(span(text),span(i || n<0?signed(n):yen(n),'num'))),
-          line(span('残高'),num(g.amount))),
-        sentence('日付の古い分から順に、','済みになります。'),
-        without.length?phrases([...without,'は入れていません。']):null);
-      calc.open=!!v.calc;
-      calc.ontoggle=()=>{if (calc.isConnected) v.calc=calc.open;};
-      area.append(calc);
-    } else area.append(el('section','card answer',answer,note));
+    // まだの分だけの計算。済んだ品目と、それに使ったお金は入れない。
+    function openTerms() {
+      const rows=g.rows.filter(r=>r.state==='open'), whole=rows.reduce((n,r)=>n+r.amount,0);
+      return [[name(g.toId)+'が立て替えた分',whole],['そのうち済んだ分',ItemList.sum(rows)-whole],['先に渡した分',g.credit]];
+    }
+    function allTerms() {
+      const {advanced,paid,offset}=g.totals;
+      return [[name(g.toId)+'が立て替えた分',advanced[g.toId]],[name(g.fromId)+'が立て替えた分',advanced[g.fromId]],
+        [name(g.fromId)+'が渡したお金',paid[g.fromId]],[name(g.toId)+'が渡したお金',paid[g.toId]],
+        ['ほかの人との差し引き',offset]];
+    }
+    // ふだんは答えだけ。まとめを押すと計算が開く。中身は「済みも表示」で品目と一緒に切り替える。
+    function drawAnswer() {
+      // toggle の通知を待たず、計算が一時的に消えても直前の開閉を引き継ぐ。
+      const previous=area.firstChild;
+      v.calc=previous?.open ?? v.calc;
+      const terms=(v.done?allTerms():openTerms()).filter(([,n])=>n);
+      const answer=g.amount?directions(g,true):line(title(pairNames(g.id)),span('貸し借りはありません'));
+      const note=g.credit?small('先に渡した分は、次の品目に充てます。'):null;
+      let next;
+      if (terms.length>1) {
+        const without=leftOut(g);
+        answer.append(span('計算を見る','calcLabel'));
+        next=el('details','answer',el('summary','',answer,note),
+          div('calc',...terms.map(([text,n],i)=>line(span(text),span(i || n<0?signed(n):yen(n),'num'))),
+            line(span('残高'),num(g.amount))),
+          sentence(v.done?'済んだ分も入れた計算です。':'まだの分だけの計算です。','日付の古い分から順に、','済みになります。'),
+          without.length?phrases([...without,'は入れていません。']):null);
+        next.open=!!v.calc;
+      } else next=el('section','card answer',answer,note);
+      if (previous) previous.replaceWith(next);
+      else area.append(next);
+    }
+    drawAnswer();
     let side=both && v.sides.get(g.id) || g.toId;
     if (both) {
       const options=[g.toId,g.fromId].map(id=>[id,div('payerLabel',span(name(id)),span('が立て替えた分'))]);
@@ -2328,7 +2345,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     const counts=div('grow'), hint=div(''), results=div('stack');
     const dueOf=(t,r)=>t.type==='支出' && t[Core.dueField(r.memberId)];
     const canPick=r=>r.memberId && !Core.validDue(dueOf(itemTx(data,r),r));
-    area.append(line(counts,checkbox('済みも表示',v.done,on=>{v.done=on;refresh();})),hint,results);
+    area.append(line(counts,checkbox('済みも表示',v.done,on=>{v.done=on;drawAnswer();refresh();})),hint,results);
     function refresh() {
       v.sides.set(g.id,side);
       buttons.clear();
@@ -2349,7 +2366,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
         for (const r of selected) if (!visible.has(r)) selected.delete(r);
         if (count!==selected.size) flash('表示されなくなった品目の選択を外しました');
       }
-      if (!rows.length) results.append(card('まだの品目はありません'));
+      if (!rows.length) results.append(card('まだの品目はありません',parts.length?small('済んだ分は「済みも表示」で見られます。'):null));
       let count=0, month, section;
       const more=button('もっと見る',()=>{v.limit+=100;append();},'outline full');
       function append() {
