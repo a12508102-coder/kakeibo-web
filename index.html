@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-q12TCeGbS2I4ko0VgiIabYPEYBx4ruBmf703TnrLlUQ='; style-src 'sha256-FS1kHWEvx3r5BdyX+gqkCdftZAMvVpc6bGZe2rJW/uo='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ykyKLU0EyHCXwo7PtnYkW1gCaFPhloWmW1kKrImuqnA='; style-src 'sha256-FS1kHWEvx3r5BdyX+gqkCdftZAMvVpc6bGZe2rJW/uo='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -2095,7 +2095,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     main.append(button('月の集計へ',()=>go('集計',false),'outline full'),
       label('控除年',select(years.map(y=>[y,y+'年']),year,v=>{year=Number(v);go(page,false);})),
       small('医療費は年末調整では使えず確定申告用です。'));
-    if (!data.groups.length) main.append(card('支出の明細で「年末調整用」を付けると、ここに出ます。'));
+    if (!data.groups.length) main.append(card('支出の明細で「年末調整用名義人」を入れると、ここに出ます。'));
     for (const group of data.groups) {
       const heading = (group.owner || '名義人なし')+' ・ '+(group.taxClass || '分類なし');
       const items = group.items.map(t=>button([div('grow',txCategory(t),photoMark(t),small(dateText(t.date)),small(t.memo)),
@@ -3081,14 +3081,16 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       if (t.categoryId || t.categoryName) row('カテゴリ',txCategory(t));
       if (t.payerId) row(t.type==='返金'?'受け取った人':t.type==='送金'?'送った人':'支払った人',name(t.payerId,t.payerName));
       row('メモ',t.memo);
-      row('名義人',t.owner);
-      row('分類',t.taxClass);
-      if (t.owner || t.taxClass) row('控除年',t.taxYear && t.taxYear+'年');
       const remaining = t.amount+refunds.filter(r=>r.status==='有効').reduce((sum,r)=>sum+r.amount,0);
       const allowed = remaining===t.amount;
       const editable = t.status==='有効' && t.type==='支出' && allowed;
-      if (editable) info.append(button([span('年末調整用','grow'),span(t.owner || t.taxClass?'変える':'つける','accent'),
-        icon('次')],()=>editTax(t),'row'));
+      if (editable || t.owner || t.taxClass) {
+        // 控除年は日付の年と同じなので、年をまたいだ返金だけ分類に添える。
+        const other = t.taxYear && t.taxYear!==Number(String(t.date).slice(0,4));
+        const tax = [el('small','grow','年末調整用名義人'),div('right',t.owner || span('未設定','sub'),
+          small((t.taxClass || '')+(other?'（'+t.taxYear+'年分）':'')))];
+        info.append(editable?button([...tax,icon('次')],()=>editTax(t),'row'):div('row',...tax));
+      }
       const recordedName = id=>logs.find(h=>h.actorId===id)?.actorName || (id===t.payerId?t.payerName:'');
       row('入力した人',person(t.actorId,recordedName(t.actorId)));
       row('入力日時',timeText(t.createdAt));
