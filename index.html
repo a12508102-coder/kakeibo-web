@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ykyKLU0EyHCXwo7PtnYkW1gCaFPhloWmW1kKrImuqnA='; style-src 'sha256-FS1kHWEvx3r5BdyX+gqkCdftZAMvVpc6bGZe2rJW/uo='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rzW8XukPs0cNrBDuPLHUJ6/WmZOQxlsnpOtnyQTPLWM='; style-src 'sha256-o72yrM9EpFbR9jxY6mZtJsbYl4LgVXOQ2rEmBH/i6Oo='; img-src 'self' data:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <meta name="format-detection" content="telephone=no">
@@ -278,6 +278,24 @@ main.itemPage {padding-top:10px; gap:8px}
 .payerLabel span:last-child {flex:none}
 .order small,.order .sub {font-size:16px}
 .order .choice {text-align:left; justify-content:flex-start; padding:8px}
+
+/* 集計の入口と貯金の操作は、幅の狭い端末でも左右を同じ幅にする。 */
+.halves {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+.savings small,.savings .dot,.savings ~ #sheets small {font-size:16px}
+.savings .dot {width:28px; height:28px}
+.kidBalance {display:flex; flex-wrap:wrap; align-items:center; gap:6px; text-align:left}
+.kidBalance .person {max-width:100%}
+.kidAmount {display:flex; align-items:center; gap:6px; margin-left:auto; max-width:100%; text-align:right}
+.kidAmount .total {font-size:clamp(24px,7.5vw,30px)}
+.savingRow {display:grid; grid-template-columns:minmax(0,1fr) fit-content(65%); align-items:start}
+.savingFrom {display:inline-block; max-width:100%; vertical-align:top}
+.savingRow .num {white-space:normal; overflow-wrap:anywhere}
+.savingRow small {margin-top:3px}
+.suggestions {display:flex; flex-wrap:wrap; gap:6px}
+.suggestions .choice,.savings ~ #sheets .dates .text {min-width:48px}
+.suggestions .choice {padding:6px 10px}
+.savingPreview:not(:empty) {margin-bottom:8px}
+.savingPreview .warnText {margin-top:4px}
 </style>
 </head>
 <body>
@@ -966,6 +984,17 @@ var Core = (function () {
       return date > last ? date : last;
     }, '');
   }
+  // 同じ日なら登録順を維持する。取消行にもその時点の残高を付ける。
+  function savings(book) {
+    var balances = {}, running = {}, ordered = book.items.slice().sort((a, b) => a.date.localeCompare(b.date));
+    book.kids.forEach(k => { balances[k.id] = 0; });
+    ordered.forEach(function (t) {
+      var delta = t.status !== '有効' ? 0 : t.type === '増えた' ? t.amount : -t.amount;
+      running[t.id] = balances[t.kidId] = sum([balances[t.kidId], delta]);
+    });
+    return {balances, running, ordered};
+  }
+
   // 保存時はその時点の表、画面では最新の表で名前を引き直す。
   function auditSummary(h, book) {
     var action = h.action, t = h.after, old = h.before;
@@ -981,6 +1010,12 @@ var Core = (function () {
       var list = h.target === 'メンバー' ? book.members : book.categories;
       return prefix + t.slice().sort((a, b) => a.order - b.order).map(r => label(list, r.id, r.name)).join('、');
     }
+    var amount = String(t.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '円';
+    if (h.target === '子ども貯金') {
+      var change = {editSaving: '変更 ', cancelSaving: '取消 ', restoreSaving: '復元 '};
+      return t.kidName + 'の貯金：' + (change[action] || '') + t.type + ' ' + amount +
+        '（' + t.what + (t.from ? '・' + t.from + 'から' : '') + '）';
+    }
     if (h.target !== '取引') {
       var name = action === 'saveMember' ? label(book.members, t.id, t.name) :
         action === 'saveCategory' ? label(book.categories, t.id, t.name) : t.name;
@@ -991,7 +1026,6 @@ var Core = (function () {
       return prefix + name;
     }
     var payer = label(book.members, t.payerId, t.payerName || '未登録');
-    var amount = String(t.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '円';
     if (action === 'setHold') {
       var category = label(book.categories, t.categoryId, t.categoryName || '未分類');
       return label(book.members, t.memberId, t.memberId) + 'の分（' + category + ' ' + amount + '）' +
@@ -1023,7 +1057,7 @@ var Core = (function () {
         ' 精算の順番を日付の順に戻しました。';
     return text;
   }
-  return {auditSummary, allocate, normalizeRule, split, refund, settlements, propose, monthly, taxYear, taxYears, shiftMonth, fixedStatus, unpaid,
+  return {savings, savingsStart: '2000-01-01', auditSummary, allocate, normalizeRule, split, refund, settlements, propose, monthly, taxYear, taxYears, shiftMonth, fixedStatus, unpaid,
     dues, started, orderDate, holdMarks, holdValue, clearList, validMonth, validDue, dueLimit, fixedDue, fixedTarget, parseFixedTarget, dueField, subMember,
     taxClasses: Object.freeze(classes), slots: Object.freeze(slots)};
 })();
@@ -1310,7 +1344,9 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
   let lastRead = 0, noticeTimer, backReady=false, failures=0;
   const listPage = '記録の一覧';
   const itemPage = '残高の明細';
-  let listCache, listView, ledgerCache, itemView;
+  const savingsPage = '子ども貯金', passbookPage = '通帳';
+  const isSavings = next => next===savingsPage || next===passbookPage;
+  let listCache, listView, ledgerCache, itemView, savingsView;
   const storageKey = 'kakeibo-family:book';
   const validId = id => typeof id==='string' && /^AKfy[A-Za-z0-9_-]{20,200}$/.test(id);
   let deployment='', token='', actor='', switching;
@@ -1504,6 +1540,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       drawItems(itemView.memberScroll);
     } else if (page===itemPage) go('精算',false);
     else if (page===listPage) go(listView.from,false);
+    else if (page===passbookPage) go(savingsPage,false);
+    else if (page===savingsPage) go('集計',false);
     else if (page !== 'ホーム' && actor && book) go('ホーム');
   }
   window.addEventListener('popstate',()=>{
@@ -1647,7 +1685,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       call('api',{...req,token},r=>{
         if (r.ok) {
           if (r.data.token) setToken(r.data.token);
-          if (write) book.home = r.data.home;
+          if (write && r.data.home) book.home = r.data.home;
           success(r.data);
           if (action==='boot' && r.data.stale && !payload.fresh) checkHome();
         } else if (r.code === 'AUTH') {
@@ -1655,6 +1693,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
           setToken('');
           login(retry);
         } else if (r.code==='RESTORED') {
+          if (isSavings(page)) reset('入口');
           listCache = ledgerCache = null;
           setCheck(null);
           problem(r.message,()=>boot(),'読み直す',true);
@@ -1727,6 +1766,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     clearSheets();
     if (next!==listPage) listView = null;
     if (next!==itemPage) itemView = null;
+    if (!isSavings(next)) savingsView = null;
+    base.classList.toggle('savings',isSavings(next));
     page = next;
     main.classList.toggle('itemPage',next===itemPage);
     for (const node of [main,head,nav,actions,notice]) node.replaceChildren();
@@ -1738,7 +1779,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       if (fresh || restored) listCache = ledgerCache = null;
       book = data;
       lastRead = Date.now();
-      if (restored && (next===listPage || next===itemPage)) return showBook('ホーム');
+      if (savingsView) savingsView.data = null;
+      if (restored && (next===listPage || next===itemPage || isSavings(next))) return showBook('ホーム');
       showBook(next,after);
     });
   }
@@ -1782,7 +1824,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     if (next==='ホーム' && missingFixed(book.home.unpaid)) return boot();
     if (push && page!==next && next!=='ホーム') pushBack();
     if (next===itemPage && (book.items!==true || !itemView)) next='精算';
-    const deeper = next===listPage || next===itemPage;
+    if (isSavings(next) && book.savings!==true) next='集計';
+    const deeper = next===listPage || next===itemPage || isSavings(next);
     const scroll = deeper && page===next ? main.scrollTop : 0;
     reset(next);
     const sub = !!masters[next] || ['変更の履歴','この端末を使う人'].includes(next);
@@ -1805,13 +1848,14 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
         if (tab==='ホーム' && Date.now()-lastRead>=30000) boot();
         else go(tab);
       },tab==='入力'?'add':'');
-      if (tab===next || (next===itemPage && tab==='精算') || (next==='年末調整用' && tab==='集計')) attr(b,'aria-current','page');
+      if (tab===next || (next===itemPage && tab==='精算') || ((next==='年末調整用' || isSavings(next)) && tab==='集計')) attr(b,'aria-current','page');
       nav.append(b);
     }
     if (unavailable) main.append(div('warn','この端末では次回も合言葉が必要です。'));
     if (next==='ホーム') home();
     else if (next===listPage) loadList(scroll);
     else if (next===itemPage) loadItems(scroll);
+    else if (isSavings(next)) loadSavings(heading,scroll);
     else if (next==='入力') entry();
     else if (next==='精算') send('settlements',{},settlements);
     else if (next==='固定費' || next==='集計') {
@@ -2083,13 +2127,212 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       list.replaceChildren(...transactions(tx.filter(t=>showCancelled || t.status!=='取消')));
     }
     refresh();
-    main.append(monthPicker(),button('年末調整用',()=>go('年末調整用'),'outline full'),
+    const tax = button('年末調整用',()=>go('年末調整用'),'outline full');
+    main.append(monthPicker(),book.savings===true ?
+      div('halves',tax,button(savingsPage,()=>go(savingsPage),'outline full')) : tax,
       card(title('支出の合計'),span(yen(s.total),'total')),
       categories.length ? card(button([title('カテゴリ別'),icon('次')],()=>open(),'line full'),...chart(categories,open))
         : card(title('カテゴリ別'),small('支出を入力すると表示されます。')),
       card(title('人別'),...people),trendChart(trend),
       card(title('この月の明細'),checkbox('取消も表示',showCancelled,v=>{showCancelled=v;refresh();}),list));
   }
+  // 貯金のデータは一覧と通帳の間だけ持ち回り、保存の返事で差し替える。
+  function loadSavings(heading,scroll) {
+    if (!savingsView) savingsView={};
+    const v=savingsView;
+    function show(data) {
+      v.data=data;
+      v.calc=Core.savings(data);
+      if (data.badRows.length) main.append(attr(div('warn','子ども貯金のシートの'+
+        data.badRows.join('、')+'行目が読めません。残高に入れていません。'),'role','alert'));
+      if (page===passbookPage) {
+        const kid=data.kids.find(k=>k.id===v.kidId);
+        if (!kid) return go(savingsPage,false);
+        heading.textContent=kid.name+'の貯金';
+        passbook(kid);
+      } else savingsList(data.kids);
+      main.scrollTop=scroll;
+    }
+    if (!v.data || Date.now()-v.at>=60000) send('savings',{},data=>{v.at=Date.now();show(data);});
+    else show(v.data);
+  }
+  function savingButtons(kid) {
+    if (!kid.enabled) return null;
+    return div('halves',...['増えた','使った'].map((type,i)=>attr(button((i?'− ':'＋ ')+type,
+      ()=>savingForm(kid,type),i?'outline':'soft'),'aria-label',kid.name+'の貯金 '+type)));
+  }
+  function savingsList(kids) {
+    const v=savingsView;
+    if (!kids.length) {
+      main.append(card('お年玉やおこづかいの残高を、子どもごとに残せます。家計の集計や精算には入りません。'),
+        primary('子どもを追加する',()=>kidForm()));
+      return;
+    }
+    function kidCard(kid) {
+      const balance=yen(v.calc.balances[kid.id]);
+      const dot=attr(span(Array.from(kid.name)[0],'dot'),'aria-hidden',true);
+      dot.style.background=palette[kids.indexOf(kid)%palette.length];
+      const amount=el('span','kidAmount',span(balance,'total'),icon('次'));
+      const open=button([el('span','person',dot,span(kid.name)),amount],()=>{
+        Object.assign(v,{kidId:kid.id,show:false,limit:100});
+        go(passbookPage);
+      },'kidBalance full');
+      attr(open,'aria-label',kid.name+'の通帳 残高 '+balance);
+      const hint=kid.enabled && !v.data.items.some(t=>t.kidId===kid.id) ?
+        small('今ある分は［増えた］の「今までの分」で入れてください。') : null;
+      return card(stack(open,hint,savingButtons(kid)));
+    }
+    main.append(...kids.filter(k=>k.enabled).map(kidCard));
+    if (kids.length<10) main.append(link('子どもを追加',()=>kidForm()));
+    const hidden=kids.filter(k=>!k.enabled);
+    if (hidden.length) main.append(el('details','',el('summary','','一覧に出していない子ども'),
+      stack(...hidden.map(kidCard))));
+  }
+  function passbook(kid) {
+    const v=savingsView, {ordered,balances,running}=v.calc;
+    const rows=ordered.filter(t=>t.kidId===kid.id).reverse(), years=new Map();
+    for (const t of rows) {
+      const y=t.date.slice(0,4);
+      if (!years.has(y)) years.set(y,{増えた:0,使った:0});
+      if (t.status==='有効') years.get(y)[t.type]+=t.amount;
+    }
+    const area=stack();
+    main.append(card(stack(div('',small('残高'),span(yen(balances[kid.id]),'total')),savingButtons(kid))),area,
+      checkbox('取消も表示',v.show,on=>{v.show=on;v.limit=100;draw();}),link('名前を直す',()=>kidForm(kid)));
+    function draw() {
+      area.replaceChildren();
+      const visible=rows.filter(t=>v.show || t.status==='有効');
+      let group,last;
+      if (!visible.length) area.append(small('記録はまだありません。'));
+      for (const t of visible.slice(0,v.limit)) {
+        const y=t.date.slice(0,4);
+        if (y!==last) {
+          const totals=years.get(y);
+          group=card(title(y+'年'),small('増えた '+yen(totals.増えた)+' ・ 使った '+yen(totals.使った)));
+          area.append(group);
+          last=y;
+        }
+        const cancelled=t.status==='取消', plus=t.type==='増えた';
+        const when=shortDate(t.date), from=t.from && t.from+'から';
+        const detail=[when,from,t.memo].filter(Boolean).join('・');
+        const caption=small(when);
+        if (from) caption.append('・',span(from,'savingFrom'));
+        const amount=(plus?'＋':'−')+yen(t.amount), balance='残高 '+yen(running[t.id]);
+        const what=(cancelled?'取消済み　':'')+t.what;
+        const row=button([div('',el('strong','',what),caption,t.memo ? small(t.memo) : null),
+          div('right',span(amount,plus && !cancelled?'accent num':'num'),small(balance))],
+          ()=>savingDetail(kid,t),'row savingRow');
+        group.append(attr(row,'aria-label',[what,t.type,amount,detail,balance].join(' ')));
+      }
+      if (visible.length>v.limit) area.append(button('もっと見る',()=>{v.limit+=100;draw();},'outline full'));
+    }
+    draw();
+  }
+  function saveSavings(action,payload,message) {
+    send(action,payload,result=>{
+      const v=savingsView;
+      v.data=result.savings;
+      v.at=Date.now();
+      if (page===passbookPage && payload.kidId && payload.kidId!==v.kidId) {
+        Object.assign(v,{kidId:payload.kidId,limit:100,show:false});
+        main.scrollTop=0;
+      }
+      go(page,false);
+      const t=v.data.items.find(r=>r.id===result.id);
+      flash(message,action==='addSaving' && t ? ()=>cancelSaving(t) : null);
+    },true);
+  }
+  const savingLabel=type=>type==='増えた'?'何で増えたか':'使ったもの';
+  function kidForm(kid) {
+    const {body,foot}=sheet(kid?'名前を直す':'子どもを追加');
+    const field=input(kid?.name);
+    field.maxLength=20;
+    let enabled=kid ? kid.enabled : true;
+    body.append(label('名前',field));
+    if (kid) body.append(checkbox('一覧に出す',enabled,on=>{enabled=on;}),small('外しても記録は消えません。'));
+    foot.append(primary('保存する',()=>{
+      if (!field.value.trim()) return problem('名前を入れてください。');
+      saveSavings('saveKid',{...rev(kid || {}),name:field.value,enabled},
+        kid?'名前と表示を保存しました':'子どもを追加しました');
+    }));
+  }
+  function savingForm(kid,type,old) {
+    const {body,foot}=sheet(old?'記録を直す':type);
+    const {data,calc}=savingsView, plus=type==='増えた';
+    const amount=money(old?.amount), what=input(old?.what), from=input(old?.from);
+    const date=day(old?.date,null,'日付',null,false), memo=note(old?.memo,'メモ（任意）');
+    what.maxLength=40;
+    from.maxLength=30;
+    date.field.min=Core.savingsStart;
+    const preview=attr(div('savingPreview'),'aria-live','polite');
+    const enabled=data.kids.filter(k=>k.enabled);
+    let kidId=kid.id;
+    function update() {
+      const n=amount.read();
+      preview.replaceChildren();
+      if (!validMoney(n)) return;
+      const before=calc.balances[kidId], prior=old?.kidId===kidId ? old.amount : 0;
+      const after=before+(plus?1:-1)*(n-prior);
+      preview.append(span('記録すると、残高は '+yen(before)+' → '+yen(after)));
+      if (after<0) preview.append(div('warnText','残高が '+yen(-after)+' 足りなくなります。このまま記録もできます。'));
+    }
+    if (enabled.length>=2) {
+      const options=data.kids.filter(k=>k.enabled || k.id===kidId).map(k=>[k.id,k.name]);
+      body.append(label('だれの',select(options,kidId,id=>{kidId=id;update();})));
+    }
+    amount.field.oninput=update;
+    body.append(amount.node,label(savingLabel(type),what));
+    if (plus) {
+      const recent=data.items.slice().reverse().filter(t=>t.type==='増えた' && t.status==='有効');
+      function suggest(field,key,limit,defaults=[]) {
+        const values=[...new Set([...defaults,...recent.map(t=>t[key]).filter(Boolean)])].slice(0,defaults.length+limit);
+        if (values.length) body.append(div('suggestions',...values.map(value=>button(value,()=>{field.value=value;},'choice'))));
+      }
+      suggest(what,'what',5,['お年玉','誕生日','お祝い','おこづかい','今までの分']);
+      body.append(label('だれから（任意）',from));
+      suggest(from,'from',8);
+    }
+    body.append(date.node,memo.node);
+    update();
+    foot.append(preview,primary('保存する',()=>{
+      if (!validMoney(amount.read())) return problem(moneyError);
+      if (!what.value.trim()) return problem(savingLabel(type)+'を入れてください。');
+      if (!date.read()) return problem('日付を入れてください。');
+      if (date.read()<Core.savingsStart) return problem('日付は2000年1月1日以降を選んでください。');
+      const p={kidId,amount:amount.read(),what:what.value,from:from.value,date:date.read(),memo:memo.read()};
+      if (old) Object.assign(p,rev(old));
+      else p.type=type;
+      saveSavings(old?'editSaving':'addSaving',p,old?'記録を直しました':type+' '+yen(p.amount)+'を保存しました');
+    }));
+  }
+  function detailRows(info) {
+    return (key,value)=>{if (value) info.append(div('row',small(key),div('right',value)));};
+  }
+  function askCancel(t,description,fn,notes=[]) {
+    ask('取消の確認',stack(span(dateText(t.date)),title(description),span('この記録を取り消しますか？'),...notes),
+      '取り消す',fn,true);
+  }
+  function cancelSaving(t) {
+    askCancel(t,t.what+' '+yen(t.amount),()=>saveSavings('cancelSaving',rev(t),'取り消しました'));
+  }
+  function savingDetail(kid,t) {
+    const {body,foot}=sheet('貯金の明細');
+    const info=card(title(kid.name+'の貯金'+(t.status==='取消'?' ・ 取消済み':'')));
+    const row=detailRows(info);
+    row('種別',t.type);
+    row('金額',yen(t.amount));
+    row(savingLabel(t.type),t.what);
+    row('だれから',t.from);
+    row('日付',dateText(t.date));
+    row('メモ',t.memo);
+    row('入力した人',person(t.actorId));
+    row('入力日時',timeText(t.createdAt));
+    if (t.rev>1) {row('更新した人',person(t.updatedBy));row('更新日時',timeText(t.updatedAt));}
+    body.append(info);
+    if (t.status==='取消') foot.append(primary('元に戻す',()=>saveSavings('restoreSaving',rev(t),'元に戻しました')));
+    else foot.append(div('halves',button('直す',()=>savingForm(kid,t.type,t)),button('取消',()=>cancelSaving(t),'danger')));
+  }
+
   function taxReport(data) {
     const years = [...new Set([year,Number(book.today.slice(0,4)),...data.years])].sort((a,b)=>b-a);
     main.append(button('月の集計へ',()=>go('集計',false),'outline full'),
@@ -2739,9 +2982,8 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       notes.push(span('この送金で済みになった '+cleared.length+'件 が、まだの分に戻ります'));
     if (waiting) notes.push(span('受け渡し済みの '+yen(waiting)+'は、支払い待ちに戻ります'));
     if (ordinary) notes.push(span('受け渡し済みの '+yen(ordinary)+'は、ふだんの分の貸し借りに入ります'));
-    ask('取消の確認',stack(span(dateText(t.date)),title(t.type==='送金'?route(transfer(t),true):
-      (t.categoryId?txCategory(t):t.type)+' '+yen(t.amount)),span('この記録を取り消しますか？'),...notes),
-      '取り消す',()=>change('cancelTx',{...rev(t),cancelAmounts},'取り消しました'),true);
+    askCancel(t,t.type==='送金'?route(transfer(t),true):(t.categoryId?txCategory(t):t.type)+' '+yen(t.amount),
+      ()=>change('cancelTx',{...rev(t),cancelAmounts},'取り消しました'),notes);
   }
   function historyList(rows) {
     if (!rows.length) return card('記録すると変更の履歴が表示されます。');
@@ -3072,7 +3314,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
       layer.band=true;
       placeBand();
       const info=card(title(t.type+(t.status==='取消'?' ・ 取消済み':'')),span(yen(t.amount),'total'));
-      function row(key,value) {if (value) info.append(div('row',small(key),div('right',value)));}
+      const row=detailRows(info);
       if (t.type==='送金') row('送金',route(transfer(t),true));
       row('日付',dateText(t.date));
       if (orderLabel(t)) row('精算の順番',shortDate(t.hold.order)+'のあと');
@@ -3181,12 +3423,12 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     }
     return {node:div('',span(text,'label'),group),read:()=>id || undefined,select,exclude};
   }
-  function day(value,reflection,text='日付',changed) {
+  function day(value,reflection,text='日付',changed,showMonth=true) {
     const field = input(value || book.today,'date'), hint = small('');
     const yesterday = new Date(Date.parse(book.today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
     function update() {
       const month = field.value.slice(0,7), notes = [];
-      if (month && (month!==book.today.slice(0,7) || (reflection && reflection!==month))) {
+      if (showMonth && month && (month!==book.today.slice(0,7) || (reflection && reflection!==month))) {
         notes.push(monthText(reflection || month)+'分に入ります');
       }
       if (field.value>book.today) notes.push('先の日付です');
@@ -3195,7 +3437,7 @@ if (typeof module!=='undefined' && module.exports) module.exports = PhotoSize;
     }
     field.oninput=field.onchange=update;
     update();
-    return {node:div('',div('pair dates',div('grow',label(text,field)),
+    return {field,node:div('',div('pair dates',div('grow',label(text,field)),
       link('昨日',()=>{field.value=yesterday;update();}),link('今日',()=>{field.value=book.today;update();})),hint),
       read:()=>field.value};
   }
